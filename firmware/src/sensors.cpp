@@ -72,7 +72,7 @@ struct ButtonLogic {
 // tiempo entre 3.7 y 3.9 V y cae rápido al final. Esta tabla (voltaje en
 // reposo -> %) da un porcentaje mucho más realista que una recta.
 static constexpr uint32_t SYSTEM_PERIOD_MS = 1000;
-static constexpr uint32_t CHARGE_HOLD_MS = 3000;
+static constexpr uint32_t CHARGE_HOLD_MS = 10000;  // el pin da huecos de varios segundos
 static const float LIPO_V[]   = {3.30f, 3.61f, 3.69f, 3.73f, 3.77f, 3.80f, 3.84f, 3.87f, 3.91f, 3.98f, 4.08f, 4.20f};
 static const float LIPO_PCT[] = {0,     5,     10,    20,    30,    40,    50,    60,    65,    75,    85,    100};
 

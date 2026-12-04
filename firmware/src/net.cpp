@@ -68,13 +68,15 @@ static bool tdAlive = false;
 static uint32_t txErrors = 0;    // envíos fallidos (normalmente por falta de búferes de Wi-Fi)
 
 // Manda lo que haya en `osc` a TouchDesigner y cuenta los fallos.
-static void sendToTd() {
+// Devuelve true si el paquete salió.
+static bool sendToTd() {
   bool ok = udp.beginPacket(tdIp, tdDataPort);
   if (ok) {
     udp.write(osc.data(), osc.size());
     ok = udp.endPacket();
   }
   if (!ok) txErrors++;
+  return ok;
 }
 
 static void sendHello() {
@@ -139,7 +141,7 @@ static void addButton(const char* base, const ButtonData& b) {
   snprintf(addr, sizeof(addr), "%s/long", base);   osc.addInt(addr, int32_t(b.holds));
 }
 
-static void sendSensors() {
+static bool sendSensors() {
   SensorData s = gState.sensors();
   static int32_t seq = 0;
 
@@ -177,14 +179,14 @@ static void sendSensors() {
   if (!osc.ok()) {   // no cabe en un paquete: no debería pasar
     static bool warned = false;
     if (!warned) { Serial.println("[net] ERROR: el bundle no cabe en un paquete"); warned = true; }
-    return;
+    return false;
   }
   static bool sizeLogged = false;
   if (!sizeLogged) {
     Serial.printf("[net] bundle de sensores: %u bytes (max %u)\n", unsigned(osc.size()), unsigned(OscWriter::CAPACITY));
     sizeLogged = true;
   }
-  sendToTd();
+  return sendToTd();
 }
 
 // Segundo bundle (50 Hz): todo el micrófono. Va aparte porque junto con los
@@ -267,11 +269,14 @@ static void netTask(void*) {
 
     // Con IP manual se envía siempre; en automático, solo cuando TD respondió.
     if (wifiOk && (tdAlive || manualTarget) && uint32_t(tdIp) != 0) {
-      uint32_t us = micros();
-      if (lastSendUs != 0) gapMaxMs = max(gapMaxMs, (us - lastSendUs) / 1000.0f);
-      lastSendUs = us;
-      sendSensors();
-      sentInWindow++;
+      // Hz y "gap" cuentan solo los envíos que SALIERON: si el Wi-Fi se
+      // corta, el panel lo muestra (Hz baja, gap sube) en vez de seguir en 100.
+      if (sendSensors()) {
+        uint32_t us = micros();
+        if (lastSendUs != 0) gapMaxMs = max(gapMaxMs, (us - lastSendUs) / 1000.0f);
+        lastSendUs = us;
+        sentInWindow++;
+      }
       static uint32_t cycle = 0;
       ++cycle;
       if (cycle % AUDIO_SEND_DIV == 0) sendAudio();
