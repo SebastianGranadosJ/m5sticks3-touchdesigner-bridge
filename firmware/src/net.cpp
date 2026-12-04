@@ -1,0 +1,193 @@
+#include "net.h"
+
+#include <M5Unified.h>
+#include <WiFi.h>
+#include <WiFiManager.h>
+#include <WiFiUdp.h>
+
+#include "config.h"
+#include "display.h"
+#include "osc.h"
+#include "state.h"
+
+// ---------------------------------------------------------------- Wi-Fi + portal
+
+static Settings* gSettings = nullptr;
+static WiFiManagerParameter* gTargetParam = nullptr;
+
+void netConnectWifi(Settings& settings) {
+  gSettings = &settings;
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(settings.name.c_str());
+
+  WiFiManager wm;
+  wm.setDebugOutput(true);   // mensajes del portal por el USB (pio device monitor)
+  wm.setTitle("S3 Bridge");
+
+  // Campo extra en el portal: IP fija de TouchDesigner (opcional)
+  static WiFiManagerParameter targetParam(
+      "target", "IP de TouchDesigner (vacio = automatico)", settings.targetIp.c_str(), 40);
+  gTargetParam = &targetParam;
+  wm.addParameter(&targetParam);
+
+  wm.setSaveParamsCallback([]() {
+    gSettings->targetIp = String(gTargetParam->getValue());
+    gSettings->targetIp.trim();
+    settingsSave(*gSettings);
+  });
+  wm.setAPCallback([](WiFiManager*) { displayShowPortal(PORTAL_AP_NAME); });
+
+  displayShowMessage("Conectando Wi-Fi...", WiFi.SSID().c_str());
+
+  // autoConnect: usa la red guardada; si no puede, abre el portal y espera.
+  if (!wm.autoConnect(PORTAL_AP_NAME)) {
+    displayShowMessage("Wi-Fi fallo", "reiniciando...");
+    delay(2000);
+    ESP.restart();
+  }
+
+  // Muy importante para la latencia: por defecto el Wi-Fi "duerme" entre
+  // paquetes para ahorrar batería, y eso mete retrasos de 100 ms o más.
+  WiFi.setSleep(false);
+  Serial.printf("[net] Wi-Fi OK  IP=%s  RSSI=%d dBm\n",
+                WiFi.localIP().toString().c_str(), WiFi.RSSI());
+}
+
+// ---------------------------------------------------------------- tarea de red
+
+static WiFiUDP udp;              // un solo socket: solo esta tarea lo usa
+static OscWriter osc;
+static uint8_t rxBuf[1500];
+
+static IPAddress tdIp;           // a dónde mandamos los datos
+static uint16_t tdDataPort = PORT_TD_DATA;
+static bool manualTarget = false;
+static uint32_t lastHeardMs = 0; // última vez que TD nos habló
+static bool tdAlive = false;
+
+static void sendHello() {
+  osc.reset();   // mensaje suelto: no debe quedar pegado al último bundle de sensores
+  osc.beginMessage(OSC_PREFIX "/hello", ",ssis");
+  osc.pushString(gSettings->name.c_str());
+  osc.pushString(WiFi.localIP().toString().c_str());
+  osc.pushInt(PORT_STICK);
+  osc.pushString(FW_VERSION);
+  osc.endMessage();
+
+  // Broadcast de la subred (ej. 192.168.1.255): le llega a todos los PCs de la red.
+  // Si la IP de TD está fijada a mano, se manda directo a esa IP.
+  IPAddress dest = manualTarget ? tdIp : WiFi.broadcastIP();
+  udp.beginPacket(dest, PORT_TD_CONTROL);
+  udp.write(osc.data(), osc.size());
+  udp.endPacket();
+}
+
+// Mensajes que llegan desde TouchDesigner.
+static void onMessage(const OscMessage& m, void* ctx) {
+  IPAddress from = *static_cast<IPAddress*>(ctx);
+
+  if (m.is(OSC_PREFIX "/ctrl/hello")) {
+    // TD respondió al broadcast: desde ahora le mandamos todo a su IP.
+    if (!manualTarget) tdIp = from;
+    if (m.argCount >= 1) tdDataPort = uint16_t(m.getInt(0, PORT_TD_DATA));
+    if (!tdAlive) Serial.printf("[net] TouchDesigner encontrado en %s:%u\n",
+                                from.toString().c_str(), tdDataPort);
+  } else if (m.is(OSC_PREFIX "/ctrl/ping")) {
+    // latido: no hace nada más que refrescar lastHeardMs (abajo)
+  } else {
+    // Fase 2: aquí se despacharán los comandos (texto, color, tonos, IR...)
+    return;
+  }
+  if (manualTarget || from == tdIp) {
+    lastHeardMs = millis();
+    tdAlive = true;
+  }
+}
+
+static void receiveAll() {
+  int n;
+  while ((n = udp.parsePacket()) > 0) {
+    IPAddress from = udp.remoteIP();
+    int len = udp.read(rxBuf, sizeof(rxBuf));
+    if (len > 0) oscParse(rxBuf, size_t(len), onMessage, &from);
+  }
+}
+
+static void sendSensors() {
+  ImuData imu = gState.imu();
+  static int32_t seq = 0;
+
+  osc.beginBundle();
+  // Contador de paquetes: en TD sirve para saber si llegan datos y si se pierden.
+  osc.addInt(OSC_PREFIX "/seq", seq++);
+  osc.addFloat(OSC_PREFIX "/imu/acc/x", imu.ax);
+  osc.addFloat(OSC_PREFIX "/imu/acc/y", imu.ay);
+  osc.addFloat(OSC_PREFIX "/imu/acc/z", imu.az);
+  osc.addFloat(OSC_PREFIX "/imu/gyro/x", imu.gx);
+  osc.addFloat(OSC_PREFIX "/imu/gyro/y", imu.gy);
+  osc.addFloat(OSC_PREFIX "/imu/gyro/z", imu.gz);
+
+  if (!osc.ok()) return;   // no cabe en un paquete: no debería pasar
+  udp.beginPacket(tdIp, tdDataPort);
+  udp.write(osc.data(), osc.size());
+  udp.endPacket();
+}
+
+static void netTask(void*) {
+  udp.begin(PORT_STICK);
+
+  manualTarget = tdIp.fromString(gSettings->targetIp);
+  if (manualTarget) Serial.printf("[net] IP de TD fijada a mano: %s\n", tdIp.toString().c_str());
+
+  const TickType_t period = pdMS_TO_TICKS(1000 / SEND_HZ);
+  TickType_t lastWake = xTaskGetTickCount();
+  uint32_t lastHelloMs = 0, hzWindowMs = millis(), sentInWindow = 0;
+  NetStatus st;
+
+  for (;;) {
+    vTaskDelayUntil(&lastWake, period);   // ritmo fijo, aunque una vuelta tarde más
+
+    receiveAll();
+    // La hora se toma DESPUÉS de leer los mensajes: si se tomara antes,
+    // lastHeardMs podría quedar "en el futuro" y la resta sin signo de abajo
+    // daría un número gigante (TD parecería desconectado sin estarlo).
+    uint32_t now = millis();
+
+    if (tdAlive && now - lastHeardMs > TD_TIMEOUT_MS) {
+      tdAlive = false;
+      if (!manualTarget) tdIp = IPAddress();
+      Serial.println("[net] TouchDesigner no responde, buscando...");
+    }
+
+    bool wifiOk = WiFi.isConnected();
+    if (wifiOk && !tdAlive && now - lastHelloMs >= HELLO_INTERVAL_MS) {
+      lastHelloMs = now;
+      sendHello();
+    }
+
+    // Con IP manual se envía siempre; en automático, solo cuando TD respondió.
+    if (wifiOk && (tdAlive || manualTarget) && uint32_t(tdIp) != 0) {
+      sendSensors();
+      sentInWindow++;
+    }
+
+    if (now - hzWindowMs >= 1000) {
+      st.sendHz = sentInWindow * 1000.0f / float(now - hzWindowMs);
+      sentInWindow = 0;
+      hzWindowMs = now;
+      st.rssi = int8_t(WiFi.RSSI());
+    }
+    st.wifi = wifiOk;
+    st.ip = uint32_t(WiFi.localIP());
+    st.td = tdAlive;
+    st.tdIp = uint32_t(tdIp);
+    st.manualTarget = manualTarget;
+    gState.setNet(st);
+  }
+}
+
+void netStartTask() {
+  // Núcleo 1, prioridad alta: el envío no debe esperar a nada.
+  xTaskCreatePinnedToCore(netTask, "net", 6144, nullptr, 6, nullptr, 1);
+}

@@ -1,0 +1,12 @@
+﻿{
+  "mcpServers": {
+    "touchdesigner": {
+      "type": "http",
+      "url": "http://127.0.0.1:13316/mcp"
+    },
+    "espressif-documentation": {
+      "type": "http",
+      "url": "https://mcp.espressif.com/docs"
+    }
+  }
+}
