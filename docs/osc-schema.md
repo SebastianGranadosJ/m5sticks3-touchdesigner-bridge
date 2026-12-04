@@ -18,7 +18,7 @@ Two ports on the PC because an OSC In CHOP and an OSC In DAT cannot share a port
 stick ──/s3/hello  name ip port fw──►  PC:9002   (subnet broadcast, every 1 s, while not connected)
 stick ◄──/s3/ctrl/hello  dataPort────  TD        (reply to the sender's IP)
 stick ──sensor bundles (unicast)────►  PC:9000   (from now on, at 100 Hz)
-stick ◄──/s3/ctrl/ping  1────────────  TD        (every 1 s; 3 s of silence = stick goes back to broadcasting)
+stick ◄──/s3/ctrl/ping  1────────────  TD        (every 0.5 s; 3 s of silence = stick goes back to broadcasting)
 ```
 
 If a fixed TouchDesigner IP is entered in the Wi-Fi portal, the stick skips the broadcast and talks to that IP directly.
@@ -68,7 +68,7 @@ Hold the stick screen up, with the screen end ("nose") pointing away from you:
 
 Euler order is yaw → pitch → roll, like an aircraft. With the nose pointing straight up or down (pitch ≈ ±90°) roll and yaw become unstable (gimbal lock); use the quaternion if you need that range.
 
-There is no magnetometer, so **yaw drifts slowly** (≈0.03°/min at rest thanks to automatic gyro-bias learning, more while moving). Hold **KEY1** (0.6 s) or send `/s3/ctrl/yaw/zero` to make the current heading the new 0°.
+There is no magnetometer, so **yaw drifts slowly** (≈0.03°/min at rest thanks to automatic gyro-bias learning, more while moving). Hold **KEY1** (0.6 s) or send `/s3/ctrl/yaw/zero` to make the current heading the new 0°. Holding KEY1 also recalibrates the microphone noise floor (keep quiet for 2 s); `/s3/ctrl/yaw/zero` only resets the yaw.
 
 ### Motion events
 
@@ -94,9 +94,25 @@ There is no magnetometer, so **yaw drifts slowly** (≈0.03°/min at rest thanks
 
 **Why counters?** A one-frame pulse can be lost (UDP drops a packet, or TD samples between bundles). A counter never loses an event: trigger on *change*. The `S3Bridge` component will convert them to pulses for you.
 
+### Microphone (16 kHz, separate bundle at 50 Hz)
+
+Sent in its own bundle (same port) because it would not fit in one Wi-Fi packet together with the sensors.
+
+| Address | Type | Meaning | Since |
+|---|---|---|---|
+| `/s3/mic/rms` | float 0..1 | RMS level (1 = full scale), fast attack, ~80 ms release | 1c |
+| `/s3/mic/peak` | float 0..1 | peak sample of the last block | 1c |
+| `/s3/mic/db` | float dBFS | RMS in dB (0 = loudest, silence ≈ −40) | 1c |
+| `/s3/mic/level` | float 0..1 | overall loudness, **0 = room noise**, 1 = 40 dB above it | 1c |
+| `/s3/mic/band/0` … `/s3/mic/band/15` | float 0..1 | 16 log-spaced bands, 60 Hz → 8 kHz (512-point FFT), 0 = room noise | 1c |
+| `/s3/mic/beat` | int counter | +1 on each bass hit (60–160 Hz jumps 1.6× over its 1 s average); max 5/s | 1c |
+| `/s3/mic/calibrating` | int 0/1 | measuring the room noise right now | 1c |
+
+**Noise calibration.** For 2 s after boot the stick measures the room noise of every band and uses it as that band's zero. Keep quiet meanwhile. To recalibrate (e.g. you moved to a noisier room): hold **KEY2** (mic only) or **KEY1** (mic + yaw reset) for 0.6 s, or send `/s3/ctrl/mic/calibrate`. If the room gets quieter the floor follows down by itself; it never rises by itself, so a long song is not "learned" as noise.
+
 In TouchDesigner the OSC In CHOP strips the `/s3` segment, so channels are named `seq`, `imu/acc/x`, `orient/yaw`, `btn/a/click`, …
 
-> Planned (not implemented yet): microphone RMS/peak and FFT bands, battery / temperature / RSSI.
+> Planned (not implemented yet): battery / temperature / RSSI.
 
 ## TouchDesigner → stick
 
@@ -105,5 +121,6 @@ In TouchDesigner the OSC In CHOP strips the `/s3` segment, so channels are named
 | `/s3/ctrl/hello` | int dataPort | Reply to `/s3/hello`: "send your data to me on this port" | 1a |
 | `/s3/ctrl/ping` | int | Heartbeat, twice per second | 1a |
 | `/s3/ctrl/yaw/zero` | (none) | Make the current heading yaw = 0° | 1b |
+| `/s3/ctrl/mic/calibrate` | (none) | Re-measure the room noise (2 s, keep quiet) | 1c |
 
 Phase 2 (screen text/color, tones, brightness, IR) will add more `/s3/ctrl/...` commands here.

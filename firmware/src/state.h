@@ -7,6 +7,8 @@
 #pragma once
 #include <Arduino.h>
 
+#include "config.h"
+
 // Estado de un botón. Los eventos son contadores que solo suben: en TD se
 // detecta el evento cuando el número cambia (no se pierde aunque se pierda
 // un paquete).
@@ -43,6 +45,18 @@ struct SensorData {
   uint32_t yawZeroedMs = 0;     // cuándo se re-centró el yaw (para avisar en pantalla)
 };
 
+struct AudioData {
+  float rms = 0;                  // nivel RMS, 0..1 (1 = escala completa)
+  float peak = 0;                 // pico, 0..1
+  float db = -120;                // nivel RMS en dBFS (0 = máximo)
+  float level = 0;                // nivel general 0..1 (0 = ruido ambiental calibrado)
+  bool calibrating = false;       // midiendo el ruido ambiental
+  uint32_t calibratedMs = 0;      // cuándo terminó la última calibración
+  float bands[AUDIO_BANDS] = {};  // bandas de frecuencia, 0..1
+  uint32_t beats = 0;             // contador de golpes de bajo
+  uint32_t frames = 0;            // bloques procesados (sirve para saber si el mic vive)
+};
+
 struct NetStatus {
   bool     wifi = false;          // conectado a la red
   uint32_t ip = 0;                // IP del stick
@@ -58,18 +72,25 @@ class SharedState {
   void setSensors(const SensorData& d) { portENTER_CRITICAL(&mux_); sensors_ = d; portEXIT_CRITICAL(&mux_); }
   SensorData sensors()                 { portENTER_CRITICAL(&mux_); SensorData d = sensors_; portEXIT_CRITICAL(&mux_); return d; }
 
+  void setAudio(const AudioData& a)    { portENTER_CRITICAL(&mux_); audio_ = a; portEXIT_CRITICAL(&mux_); }
+  AudioData audio()                    { portENTER_CRITICAL(&mux_); AudioData a = audio_; portEXIT_CRITICAL(&mux_); return a; }
+
   void setNet(const NetStatus& n)      { portENTER_CRITICAL(&mux_); net_ = n; portEXIT_CRITICAL(&mux_); }
   NetStatus net()                      { portENTER_CRITICAL(&mux_); NetStatus n = net_; portEXIT_CRITICAL(&mux_); return n; }
 
   // Pedidos de otras tareas a la tarea de sensores (ej. TD pide re-centrar el yaw)
   void requestYawZero()                { yawZeroReq_ = true; }
   bool takeYawZeroRequest()            { bool r = yawZeroReq_; yawZeroReq_ = false; return r; }
+  void requestMicCalibrate()           { micCalReq_ = true; }
+  bool takeMicCalibrateRequest()       { bool r = micCalReq_; micCalReq_ = false; return r; }
 
  private:
   portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
   SensorData sensors_;
+  AudioData audio_;
   NetStatus net_;
   volatile bool yawZeroReq_ = false;
+  volatile bool micCalReq_ = false;
 };
 
 extern SharedState gState;

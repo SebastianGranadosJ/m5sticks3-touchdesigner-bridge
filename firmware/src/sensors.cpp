@@ -91,7 +91,12 @@ static void sensorsTask(void*) {
     if (aDown != d.btn[0].pressed || bDown != d.btn[1].pressed)
       motion.suppressTapsUntil(now + TAP_MUTE_MS);   // el clic del botón no es un tap
     bool aHold = btnLogic[0].update(aDown, now, d.btn[0]);
-    btnLogic[1].update(bDown, now, d.btn[1]);
+    bool bHold = btnLogic[1].update(bDown, now, d.btn[1]);
+
+    // KEY1 mantenido = "reiniciar referencias": nuevo frente (yaw 0) y
+    // recalibrar el ruido ambiental del micrófono, todo de una vez.
+    // KEY2 mantenido = solo recalibrar el micrófono.
+    if (aHold || bHold) gState.requestMicCalibrate();
 
     // KEY1 mantenido (o pedido desde TD) = este es el nuevo "frente" (yaw 0)
     bool zeroYaw = aHold || gState.takeYawZeroRequest();

@@ -95,7 +95,15 @@ static void drawStatus() {
   // Orientación, para ver que la fusión responde
   y += 26;
   char buf[48];
-  if (millis() - s.yawZeroedMs < 1500 && s.yawZeroedMs != 0) {
+  AudioData a = gState.audio();
+  bool yawJustZeroed = s.yawZeroedMs != 0 && millis() - s.yawZeroedMs < 2500;
+  if (a.calibrating) {
+    canvas.setTextColor(COL_WARN);
+    canvas.drawString(yawJustZeroed ? "Yaw = 0 | mic: silencio..." : "Mic: calibrando silencio...", 6, y);
+  } else if (a.calibratedMs != 0 && millis() - a.calibratedMs < 1500) {
+    canvas.setTextColor(COL_OK);
+    canvas.drawString("Mic calibrado", 6, y);
+  } else if (millis() - s.yawZeroedMs < 1500 && s.yawZeroedMs != 0) {
     canvas.setTextColor(COL_OK);
     canvas.drawString("Yaw = 0  (nuevo frente)", 6, y);
   } else {

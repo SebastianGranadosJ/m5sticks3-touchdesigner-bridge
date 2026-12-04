@@ -97,6 +97,8 @@ static void onMessage(const OscMessage& m, void* ctx) {
     // latido: no hace nada más que refrescar lastHeardMs (abajo)
   } else if (m.is(OSC_PREFIX "/ctrl/yaw/zero")) {
     gState.requestYawZero();   // lo aplica la tarea de sensores
+  } else if (m.is(OSC_PREFIX "/ctrl/mic/calibrate")) {
+    gState.requestMicCalibrate();   // lo aplica la tarea de audio
   } else {
     // Fase 2: aquí se despacharán los comandos (texto, color, tonos, IR...)
     return;
@@ -176,6 +178,32 @@ static void sendSensors() {
   udp.endPacket();
 }
 
+// Segundo bundle (50 Hz): todo el micrófono. Va aparte porque junto con los
+// sensores no cabría en un solo paquete Wi-Fi.
+static void sendAudio() {
+  static uint32_t lastFrames = 0;
+  AudioData a = gState.audio();
+  if (a.frames == lastFrames) return;   // el micrófono no ha procesado nada nuevo
+  lastFrames = a.frames;
+
+  osc.beginBundle();
+  osc.addFloat(OSC_PREFIX "/mic/rms", a.rms);
+  osc.addFloat(OSC_PREFIX "/mic/peak", a.peak);
+  osc.addFloat(OSC_PREFIX "/mic/db", a.db);
+  osc.addFloat(OSC_PREFIX "/mic/level", a.level);
+  osc.addInt(OSC_PREFIX "/mic/beat", int32_t(a.beats));
+  osc.addInt(OSC_PREFIX "/mic/calibrating", a.calibrating);
+  char addr[24];
+  for (int b = 0; b < AUDIO_BANDS; b++) {
+    snprintf(addr, sizeof(addr), OSC_PREFIX "/mic/band/%d", b);
+    osc.addFloat(addr, a.bands[b]);
+  }
+  if (!osc.ok()) return;
+  udp.beginPacket(tdIp, tdDataPort);
+  udp.write(osc.data(), osc.size());
+  udp.endPacket();
+}
+
 static void netTask(void*) {
   udp.begin(PORT_STICK);
 
@@ -212,6 +240,8 @@ static void netTask(void*) {
     if (wifiOk && (tdAlive || manualTarget) && uint32_t(tdIp) != 0) {
       sendSensors();
       sentInWindow++;
+      static uint32_t cycle = 0;
+      if (++cycle % AUDIO_SEND_DIV == 0) sendAudio();
     }
 
     if (now - hzWindowMs >= 1000) {

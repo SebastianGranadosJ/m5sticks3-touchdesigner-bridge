@@ -9,6 +9,7 @@
 #include <M5Unified.h>
 #include <WiFiManager.h>
 
+#include "audio.h"
 #include "config.h"
 #include "display.h"
 #include "net.h"
@@ -21,8 +22,8 @@ static Settings settings;
 
 void setup() {
   auto cfg = M5.config();
-  cfg.internal_mic = false;   // el micrófono se activa en la fase 1c
-  cfg.internal_spk = false;
+  cfg.internal_mic = true;
+  cfg.internal_spk = false;   // el parlante se usará en la fase 2 (comparte el códec)
   M5.begin(cfg);
   Serial.begin(115200);
 
@@ -45,7 +46,12 @@ void setup() {
 
   netConnectWifi(settings);
 
+  // El micrófono se inicia antes de las tareas: su arranque usa el bus I2C
+  // que después será exclusivo de la tarea de sensores.
+  bool micOk = audioBegin();
+
   sensorsStartTask();
+  if (micOk) audioStartTask();
   netStartTask();
   displayStartTask();
 }

@@ -20,6 +20,9 @@ constexpr uint16_t PORT_STICK      = 9001;  // stick: escucha comandos de TD
 constexpr uint32_t SENSOR_HZ = 200;   // lectura de la IMU
 constexpr uint32_t SEND_HZ   = 100;   // envío del bundle OSC a TD
 constexpr uint32_t DISPLAY_HZ = 5;    // redibujo de pantalla (no afecta el envío)
+constexpr uint32_t AUDIO_SEND_DIV = 2; // el bundle de audio sale cada 2 ciclos = 50 Hz
+
+constexpr int AUDIO_BANDS = 16;       // bandas de la FFT
 
 constexpr uint32_t HELLO_INTERVAL_MS = 1000;  // broadcast de /s3/hello mientras busca a TD
 constexpr uint32_t TD_TIMEOUT_MS     = 3000;  // sin noticias de TD en este tiempo = desconectado
