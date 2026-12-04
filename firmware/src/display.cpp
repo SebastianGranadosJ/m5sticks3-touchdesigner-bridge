@@ -62,7 +62,7 @@ void displayShowPortal(const char* apName) {
 
 static void drawStatus() {
   NetStatus n = gState.net();
-  ImuData imu = gState.imu();
+  SensorData s = gState.sensors();
 
   header();
   canvas.setFont(&fonts::Font2);
@@ -92,12 +92,17 @@ static void drawStatus() {
   canvas.setTextColor(COL_TEXT);
   canvas.drawString(String(n.sendHz, 0) + " Hz", 50, y);
 
-  // Valores del acelerómetro, para ver que la IMU responde
+  // Orientación, para ver que la fusión responde
   y += 26;
-  canvas.setTextColor(COL_DIM);
   char buf[48];
-  snprintf(buf, sizeof(buf), "acc %+.2f %+.2f %+.2f", imu.ax, imu.ay, imu.az);
-  canvas.drawString(buf, 6, y);
+  if (millis() - s.yawZeroedMs < 1500 && s.yawZeroedMs != 0) {
+    canvas.setTextColor(COL_OK);
+    canvas.drawString("Yaw = 0  (nuevo frente)", 6, y);
+  } else {
+    canvas.setTextColor(COL_DIM);
+    snprintf(buf, sizeof(buf), "P %+4.0f  R %+4.0f  Y %+4.0f", s.pitch, s.roll, s.yaw);
+    canvas.drawString(buf, 6, y);
+  }
 
   canvas.pushSprite(0, 0);
 }

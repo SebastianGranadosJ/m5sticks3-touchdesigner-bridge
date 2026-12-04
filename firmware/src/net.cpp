@@ -95,6 +95,8 @@ static void onMessage(const OscMessage& m, void* ctx) {
                                 from.toString().c_str(), tdDataPort);
   } else if (m.is(OSC_PREFIX "/ctrl/ping")) {
     // latido: no hace nada más que refrescar lastHeardMs (abajo)
+  } else if (m.is(OSC_PREFIX "/ctrl/yaw/zero")) {
+    gState.requestYawZero();   // lo aplica la tarea de sensores
   } else {
     // Fase 2: aquí se despacharán los comandos (texto, color, tonos, IR...)
     return;
@@ -114,21 +116,61 @@ static void receiveAll() {
   }
 }
 
+static void addButton(const char* base, const ButtonData& b) {
+  char addr[40];
+  osc.addInt(base, b.pressed);
+  snprintf(addr, sizeof(addr), "%s/hold", base);   osc.addInt(addr, b.holding);
+  snprintf(addr, sizeof(addr), "%s/press", base);  osc.addInt(addr, int32_t(b.presses));
+  snprintf(addr, sizeof(addr), "%s/click", base);  osc.addInt(addr, int32_t(b.clicks));
+  snprintf(addr, sizeof(addr), "%s/dclick", base); osc.addInt(addr, int32_t(b.dclicks));
+  snprintf(addr, sizeof(addr), "%s/long", base);   osc.addInt(addr, int32_t(b.holds));
+}
+
 static void sendSensors() {
-  ImuData imu = gState.imu();
+  SensorData s = gState.sensors();
   static int32_t seq = 0;
 
   osc.beginBundle();
   // Contador de paquetes: en TD sirve para saber si llegan datos y si se pierden.
   osc.addInt(OSC_PREFIX "/seq", seq++);
-  osc.addFloat(OSC_PREFIX "/imu/acc/x", imu.ax);
-  osc.addFloat(OSC_PREFIX "/imu/acc/y", imu.ay);
-  osc.addFloat(OSC_PREFIX "/imu/acc/z", imu.az);
-  osc.addFloat(OSC_PREFIX "/imu/gyro/x", imu.gx);
-  osc.addFloat(OSC_PREFIX "/imu/gyro/y", imu.gy);
-  osc.addFloat(OSC_PREFIX "/imu/gyro/z", imu.gz);
 
-  if (!osc.ok()) return;   // no cabe en un paquete: no debería pasar
+  osc.addFloat(OSC_PREFIX "/imu/acc/x", s.ax);
+  osc.addFloat(OSC_PREFIX "/imu/acc/y", s.ay);
+  osc.addFloat(OSC_PREFIX "/imu/acc/z", s.az);
+  osc.addFloat(OSC_PREFIX "/imu/gyro/x", s.gx);
+  osc.addFloat(OSC_PREFIX "/imu/gyro/y", s.gy);
+  osc.addFloat(OSC_PREFIX "/imu/gyro/z", s.gz);
+  osc.addFloat(OSC_PREFIX "/imu/lin/x", s.lx);
+  osc.addFloat(OSC_PREFIX "/imu/lin/y", s.ly);
+  osc.addFloat(OSC_PREFIX "/imu/lin/z", s.lz);
+
+  osc.addFloat(OSC_PREFIX "/orient/quat/w", s.qw);
+  osc.addFloat(OSC_PREFIX "/orient/quat/x", s.qx);
+  osc.addFloat(OSC_PREFIX "/orient/quat/y", s.qy);
+  osc.addFloat(OSC_PREFIX "/orient/quat/z", s.qz);
+  osc.addFloat(OSC_PREFIX "/orient/roll", s.roll);
+  osc.addFloat(OSC_PREFIX "/orient/pitch", s.pitch);
+  osc.addFloat(OSC_PREFIX "/orient/yaw", s.yaw);
+
+  osc.addFloat(OSC_PREFIX "/motion/energy", s.energy);
+  osc.addInt(OSC_PREFIX "/motion/still", s.still);
+  osc.addInt(OSC_PREFIX "/motion/shaking", s.shaking);
+  osc.addInt(OSC_PREFIX "/motion/tap", int32_t(s.taps));
+  osc.addInt(OSC_PREFIX "/motion/shake", int32_t(s.shakes));
+
+  addButton(OSC_PREFIX "/btn/a", s.btn[0]);
+  addButton(OSC_PREFIX "/btn/b", s.btn[1]);
+
+  if (!osc.ok()) {   // no cabe en un paquete: no debería pasar
+    static bool warned = false;
+    if (!warned) { Serial.println("[net] ERROR: el bundle no cabe en un paquete"); warned = true; }
+    return;
+  }
+  static bool sizeLogged = false;
+  if (!sizeLogged) {
+    Serial.printf("[net] bundle de sensores: %u bytes (max %u)\n", unsigned(osc.size()), unsigned(OscWriter::CAPACITY));
+    sizeLogged = true;
+  }
   udp.beginPacket(tdIp, tdDataPort);
   udp.write(osc.data(), osc.size());
   udp.endPacket();
