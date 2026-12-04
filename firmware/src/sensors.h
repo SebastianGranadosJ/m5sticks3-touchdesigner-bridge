@@ -1,8 +1,8 @@
-// Tarea de sensores: lee la IMU (y luego botones, batería...) a ritmo fijo.
+// Sensor task: reads the IMU, buttons, battery and temperature at a fixed rate.
 //
-// La IMU, el PMIC (batería) y el códec de audio comparten el mismo bus I2C.
-// Para que dos tareas nunca hablen por el bus a la vez, TODO el acceso I2C
-// pasa por esta única tarea.
+// The IMU, the PMIC (battery and buttons) and the audio codec share the same
+// I2C bus. So that two tasks never talk on the bus at the same time, ALL I2C
+// access goes through this single task.
 #pragma once
 
 void sensorsStartTask();

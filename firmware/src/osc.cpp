@@ -1,6 +1,6 @@
 #include "osc.h"
 
-// ------------------------------------------------------------------ escritura
+// ------------------------------------------------------------------ writing
 
 void OscWriter::putBytes(const void* p, size_t n) {
   if (len_ + n > CAPACITY) { overflow_ = true; return; }
@@ -15,7 +15,7 @@ void OscWriter::putPad() {
   }
 }
 
-// Cadena OSC: texto + '\0' + relleno hasta múltiplo de 4
+// OSC string: text + '\0' + padding up to a multiple of 4
 void OscWriter::putString(const char* s) {
   putBytes(s, strlen(s) + 1);
   putPad();
@@ -29,7 +29,7 @@ void OscWriter::putU32(uint32_t v) {
 void OscWriter::beginBundle() {
   reset();
   putString("#bundle");
-  putU32(0);   // marca de tiempo 0x0000000000000001 = "procesar ya"
+  putU32(0);   // timetag 0x0000000000000001 = "process immediately"
   putU32(1);
   inBundle_ = true;
 }
@@ -37,7 +37,7 @@ void OscWriter::beginBundle() {
 void OscWriter::beginMessage(const char* address, const char* typeTags) {
   if (inBundle_) {
     sizePos_ = len_;
-    putU32(0);   // tamaño del mensaje: se completa en endMessage()
+    putU32(0);   // message size: filled in by endMessage()
   } else {
     reset();
   }
@@ -76,7 +76,7 @@ void OscWriter::addInt(const char* address, int32_t v) {
   endMessage();
 }
 
-// ------------------------------------------------------------------ lectura
+// ------------------------------------------------------------------ reading
 
 static uint32_t readU32(const uint8_t* p) {
   return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
@@ -106,7 +106,7 @@ const char* OscMessage::getString(int i, const char* def) const {
   return (type(i) == 's') ? reinterpret_cast<const char*>(args[i]) : def;
 }
 
-// Longitud de una cadena OSC con su relleno, o 0 si no termina dentro del buffer.
+// Length of an OSC string including padding, or 0 if it does not end inside the buffer.
 static size_t paddedStrLen(const uint8_t* p, size_t max) {
   size_t n = 0;
   while (n < max && p[n] != 0) n++;
@@ -121,7 +121,7 @@ static bool parseMessage(const uint8_t* p, size_t len, OscHandler cb, void* ctx)
   m.address = reinterpret_cast<const char*>(p);
   size_t pos = addrLen;
 
-  if (pos >= len || p[pos] != ',') {   // mensaje sin argumentos ni etiquetas
+  if (pos >= len || p[pos] != ',') {   // message with no arguments or type tags
     m.tags = "";
     cb(m, ctx);
     return true;
@@ -142,8 +142,8 @@ static bool parseMessage(const uint8_t* p, size_t len, OscHandler cb, void* ctx)
         pos += sl;
         break;
       }
-      case 'T': case 'F': case 'N': case 'I': break;   // sin datos
-      default: return false;                           // tipo no soportado
+      case 'T': case 'F': case 'N': case 'I': break;   // no data
+      default: return false;                           // unsupported type
     }
     if (pos > len) return false;
     m.argCount++;
@@ -155,7 +155,7 @@ static bool parseMessage(const uint8_t* p, size_t len, OscHandler cb, void* ctx)
 bool oscParse(const uint8_t* data, size_t len, OscHandler cb, void* ctx) {
   if (len < 4) return false;
   if (len >= 16 && memcmp(data, "#bundle", 8) == 0) {
-    size_t pos = 16;   // "#bundle\0" + marca de tiempo
+    size_t pos = 16;   // "#bundle\0" + timetag
     while (pos + 4 <= len) {
       uint32_t size = readU32(data + pos);
       pos += 4;

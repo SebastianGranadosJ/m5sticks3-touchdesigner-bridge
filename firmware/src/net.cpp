@@ -22,12 +22,12 @@ void netConnectWifi(Settings& settings) {
   WiFi.setHostname(settings.name.c_str());
 
   WiFiManager wm;
-  wm.setDebugOutput(true);   // mensajes del portal por el USB (pio device monitor)
+  wm.setDebugOutput(true);   // portal messages over USB (pio device monitor)
   wm.setTitle("S3 Bridge");
 
-  // Campo extra en el portal: IP fija de TouchDesigner (opcional)
+  // Extra portal field: fixed TouchDesigner IP (optional)
   static WiFiManagerParameter targetParam(
-      "target", "IP de TouchDesigner (vacio = automatico)", settings.targetIp.c_str(), 40);
+      "target", "TouchDesigner IP (empty = automatic)", settings.targetIp.c_str(), 40);
   gTargetParam = &targetParam;
   wm.addParameter(&targetParam);
 
@@ -38,37 +38,37 @@ void netConnectWifi(Settings& settings) {
   });
   wm.setAPCallback([](WiFiManager*) { displayShowPortal(PORTAL_AP_NAME); });
 
-  displayShowMessage("Conectando Wi-Fi...", WiFi.SSID().c_str());
+  displayShowMessage("Connecting Wi-Fi...", WiFi.SSID().c_str());
 
-  // autoConnect: usa la red guardada; si no puede, abre el portal y espera.
+  // autoConnect: uses the saved network; if that fails, opens the portal and waits.
   if (!wm.autoConnect(PORTAL_AP_NAME)) {
-    displayShowMessage("Wi-Fi fallo", "reiniciando...");
+    displayShowMessage("Wi-Fi failed", "restarting...");
     delay(2000);
     ESP.restart();
   }
 
-  // Muy importante para la latencia: por defecto el Wi-Fi "duerme" entre
-  // paquetes para ahorrar batería, y eso mete retrasos de 100 ms o más.
+  // Very important for latency: by default Wi-Fi "sleeps" between packets to
+  // save battery, which adds delays of 100 ms or more.
   WiFi.setSleep(false);
   Serial.printf("[net] Wi-Fi OK  IP=%s  RSSI=%d dBm\n",
                 WiFi.localIP().toString().c_str(), WiFi.RSSI());
 }
 
-// ---------------------------------------------------------------- tarea de red
+// ---------------------------------------------------------------- network task
 
-static WiFiUDP udp;              // un solo socket: solo esta tarea lo usa
+static WiFiUDP udp;              // a single socket: only this task uses it
 static OscWriter osc;
 static uint8_t rxBuf[1500];
 
-static IPAddress tdIp;           // a dónde mandamos los datos
+static IPAddress tdIp;           // where data is sent
 static uint16_t tdDataPort = PORT_TD_DATA;
 static bool manualTarget = false;
-static uint32_t lastHeardMs = 0; // última vez que TD nos habló
+static uint32_t lastHeardMs = 0; // last time TD talked to us
 static bool tdAlive = false;
-static uint32_t txErrors = 0;    // envíos fallidos (normalmente por falta de búferes de Wi-Fi)
+static uint32_t txErrors = 0;    // failed sends (usually out of Wi-Fi buffers)
 
-// Manda lo que haya en `osc` a TouchDesigner y cuenta los fallos.
-// Devuelve true si el paquete salió.
+// Sends whatever is in `osc` to TouchDesigner and counts failures.
+// Returns true if the packet went out.
 static bool sendToTd() {
   bool ok = udp.beginPacket(tdIp, tdDataPort);
   if (ok) {
@@ -80,7 +80,7 @@ static bool sendToTd() {
 }
 
 static void sendHello() {
-  osc.reset();   // mensaje suelto: no debe quedar pegado al último bundle de sensores
+  osc.reset();   // standalone message: must not stick to the last sensor bundle
   osc.beginMessage(OSC_PREFIX "/hello", ",ssis");
   osc.pushString(gSettings->name.c_str());
   osc.pushString(WiFi.localIP().toString().c_str());
@@ -88,32 +88,34 @@ static void sendHello() {
   osc.pushString(FW_VERSION);
   osc.endMessage();
 
-  // Broadcast de la subred (ej. 192.168.1.255): le llega a todos los PCs de la red.
-  // Si la IP de TD está fijada a mano, se manda directo a esa IP.
+  // Subnet broadcast (e.g. 192.168.1.255): reaches every PC on the network.
+  // If the TD IP was set manually, send straight to that IP.
   IPAddress dest = manualTarget ? tdIp : WiFi.broadcastIP();
   udp.beginPacket(dest, PORT_TD_CONTROL);
   udp.write(osc.data(), osc.size());
   udp.endPacket();
 }
 
-// Mensajes que llegan desde TouchDesigner.
+// Messages coming from TouchDesigner.
 static void onMessage(const OscMessage& m, void* ctx) {
   IPAddress from = *static_cast<IPAddress*>(ctx);
 
   if (m.is(OSC_PREFIX "/ctrl/hello")) {
-    // TD respondió al broadcast: desde ahora le mandamos todo a su IP.
+    // TD answered the broadcast: from now on everything goes to its IP.
     if (!manualTarget) tdIp = from;
     if (m.argCount >= 1) tdDataPort = uint16_t(m.getInt(0, PORT_TD_DATA));
-    if (!tdAlive) Serial.printf("[net] TouchDesigner encontrado en %s:%u\n",
+    if (!tdAlive) Serial.printf("[net] TouchDesigner found at %s:%u\n",
                                 from.toString().c_str(), tdDataPort);
   } else if (m.is(OSC_PREFIX "/ctrl/ping")) {
-    // latido: no hace nada más que refrescar lastHeardMs (abajo)
+    // heartbeat: only refreshes lastHeardMs (below)
   } else if (m.is(OSC_PREFIX "/ctrl/yaw/zero")) {
-    gState.requestYawZero();   // lo aplica la tarea de sensores
+    if (gState.locked()) Serial.println("[net] yaw/zero ignored: recalibration is locked");
+    else gState.requestYawZero();   // applied by the sensors task
   } else if (m.is(OSC_PREFIX "/ctrl/mic/calibrate")) {
-    gState.requestMicCalibrate();   // lo aplica la tarea de audio
+    if (gState.locked()) Serial.println("[net] mic/calibrate ignored: recalibration is locked");
+    else gState.requestMicCalibrate();   // applied by the audio task
   } else {
-    // Fase 2: aquí se despacharán los comandos (texto, color, tonos, IR...)
+    // Phase 2: commands (text, color, tones, IR...) will be dispatched here
     return;
   }
   if (manualTarget || from == tdIp) {
@@ -146,7 +148,7 @@ static bool sendSensors() {
   static int32_t seq = 0;
 
   osc.beginBundle();
-  // Contador de paquetes: en TD sirve para saber si llegan datos y si se pierden.
+  // Packet counter: lets TD tell whether data arrives and whether packets are lost.
   osc.addInt(OSC_PREFIX "/seq", seq++);
 
   osc.addFloat(OSC_PREFIX "/imu/acc/x", s.ax);
@@ -176,25 +178,25 @@ static bool sendSensors() {
   addButton(OSC_PREFIX "/btn/a", s.btn[0]);
   addButton(OSC_PREFIX "/btn/b", s.btn[1]);
 
-  if (!osc.ok()) {   // no cabe en un paquete: no debería pasar
+  if (!osc.ok()) {   // does not fit in one packet: should never happen
     static bool warned = false;
-    if (!warned) { Serial.println("[net] ERROR: el bundle no cabe en un paquete"); warned = true; }
+    if (!warned) { Serial.println("[net] ERROR: bundle does not fit in one packet"); warned = true; }
     return false;
   }
   static bool sizeLogged = false;
   if (!sizeLogged) {
-    Serial.printf("[net] bundle de sensores: %u bytes (max %u)\n", unsigned(osc.size()), unsigned(OscWriter::CAPACITY));
+    Serial.printf("[net] sensor bundle: %u bytes (max %u)\n", unsigned(osc.size()), unsigned(OscWriter::CAPACITY));
     sizeLogged = true;
   }
   return sendToTd();
 }
 
-// Segundo bundle (50 Hz): todo el micrófono. Va aparte porque junto con los
-// sensores no cabría en un solo paquete Wi-Fi.
+// Second bundle (50 Hz): all microphone data. Sent separately because together
+// with the sensors it would not fit in a single Wi-Fi packet.
 static void sendAudio() {
   static uint32_t lastFrames = 0;
   AudioData a = gState.audio();
-  if (a.frames == lastFrames) return;   // el micrófono no ha procesado nada nuevo
+  if (a.frames == lastFrames) return;   // the microphone has not processed anything new
   lastFrames = a.frames;
 
   osc.beginBundle();
@@ -213,7 +215,7 @@ static void sendAudio() {
   sendToTd();
 }
 
-// Tercer bundle (2 Hz): batería, temperatura y salud de la conexión.
+// Third bundle (2 Hz): battery, temperature, recalibration lock and link health.
 static void sendSystem(const NetStatus& st) {
   SystemData sys = gState.system();
   osc.beginBundle();
@@ -224,6 +226,7 @@ static void sendSystem(const NetStatus& st) {
     osc.addInt(OSC_PREFIX "/sys/usb", sys.usb);
     osc.addFloat(OSC_PREFIX "/sys/temp", sys.tempC);
   }
+  osc.addInt(OSC_PREFIX "/sys/locked", gState.locked());   // recalibration lock (KEY1 + KEY2)
   osc.addInt(OSC_PREFIX "/sys/rssi", st.rssi);
   osc.addFloat(OSC_PREFIX "/sys/hz", st.sendHz);
   osc.addInt(OSC_PREFIX "/sys/txerr", int32_t(st.txErrors));
@@ -237,7 +240,7 @@ static void netTask(void*) {
   udp.begin(PORT_STICK);
 
   manualTarget = tdIp.fromString(gSettings->targetIp);
-  if (manualTarget) Serial.printf("[net] IP de TD fijada a mano: %s\n", tdIp.toString().c_str());
+  if (manualTarget) Serial.printf("[net] TD IP set manually: %s\n", tdIp.toString().c_str());
 
   const TickType_t period = pdMS_TO_TICKS(1000 / SEND_HZ);
   TickType_t lastWake = xTaskGetTickCount();
@@ -247,18 +250,18 @@ static void netTask(void*) {
   NetStatus st;
 
   for (;;) {
-    vTaskDelayUntil(&lastWake, period);   // ritmo fijo, aunque una vuelta tarde más
+    vTaskDelayUntil(&lastWake, period);   // fixed rate, even if one iteration takes longer
 
     receiveAll();
-    // La hora se toma DESPUÉS de leer los mensajes: si se tomara antes,
-    // lastHeardMs podría quedar "en el futuro" y la resta sin signo de abajo
-    // daría un número gigante (TD parecería desconectado sin estarlo).
+    // Time is taken AFTER reading messages: if taken before, lastHeardMs could
+    // end up "in the future" and the unsigned subtraction below would give a
+    // huge number (TD would look disconnected when it is not).
     uint32_t now = millis();
 
     if (tdAlive && now - lastHeardMs > TD_TIMEOUT_MS) {
       tdAlive = false;
       if (!manualTarget) tdIp = IPAddress();
-      Serial.println("[net] TouchDesigner no responde, buscando...");
+      Serial.println("[net] TouchDesigner not responding, searching...");
     }
 
     bool wifiOk = WiFi.isConnected();
@@ -267,10 +270,10 @@ static void netTask(void*) {
       sendHello();
     }
 
-    // Con IP manual se envía siempre; en automático, solo cuando TD respondió.
+    // With a manual IP, always send; in automatic mode, only once TD has answered.
     if (wifiOk && (tdAlive || manualTarget) && uint32_t(tdIp) != 0) {
-      // Hz y "gap" cuentan solo los envíos que SALIERON: si el Wi-Fi se
-      // corta, el panel lo muestra (Hz baja, gap sube) en vez de seguir en 100.
+      // Hz and "gap" count only sends that actually WENT OUT: if Wi-Fi drops,
+      // the panel shows it (Hz falls, gap rises) instead of staying at 100.
       if (sendSensors()) {
         uint32_t us = micros();
         if (lastSendUs != 0) gapMaxMs = max(gapMaxMs, (us - lastSendUs) / 1000.0f);
@@ -304,6 +307,6 @@ static void netTask(void*) {
 }
 
 void netStartTask() {
-  // Núcleo 1, prioridad alta: el envío no debe esperar a nada.
+  // Core 1, high priority: sending must not wait on anything.
   xTaskCreatePinnedToCore(netTask, "net", 6144, nullptr, 6, nullptr, 1);
 }

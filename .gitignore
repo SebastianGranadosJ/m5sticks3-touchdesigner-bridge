@@ -9,7 +9,7 @@
 firmware/build-out/
 
 # ---- TouchDesigner ----
-# Copias de respaldo automáticas (proyecto.1.toe, proyecto.2.toe, ...)
+# Automatic backups (project.1.toe, project.2.toe, ...)
 *.[0-9].toe
 *.[0-9][0-9].toe
 *.[0-9][0-9][0-9].toe
@@ -22,7 +22,7 @@ __pycache__/
 *.pyc
 .venv/
 
-# ---- Sistema ----
+# ---- OS ----
 .DS_Store
 Thumbs.db
 desktop.ini

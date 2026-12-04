@@ -1,11 +1,12 @@
-// Red: Wi-Fi (con portal de configuración), descubrimiento de TouchDesigner
-// y envío/recepción de OSC por UDP.
+// Network: Wi-Fi (with a setup portal), TouchDesigner discovery and OSC
+// send/receive over UDP.
 #pragma once
 #include "settings.h"
 
-// Conecta al Wi-Fi guardado. Si no hay red guardada (o falla), abre el portal
-// "S3-Setup" y espera a que el usuario la configure. Bloquea hasta conectar.
+// Connects to the saved Wi-Fi. If there is no saved network (or it fails), it
+// opens the "S3-Setup" portal and waits for the user to configure it. Blocks
+// until connected.
 void netConnectWifi(Settings& settings);
 
-// Arranca la tarea de red: envía los datos a SEND_HZ, busca a TD y escucha comandos.
+// Starts the network task: sends data at SEND_HZ, looks for TD and listens for commands.
 void netStartTask();

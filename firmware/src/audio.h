@@ -1,13 +1,13 @@
-// Micrófono: nivel (RMS, pico, dB), 16 bandas de frecuencia (FFT) y un
-// detector simple de golpes de bajo ("beat").
+// Microphone: level (RMS, peak, dB), 16 frequency bands (FFT) and a simple
+// bass-hit ("beat") detector.
 //
-// El micrófono MEMS pasa por el códec ES8311 y llega por I2S. M5Unified lo
-// graba en segundo plano; esta tarea procesa cada bloque de 256 muestras
-// (16 ms a 16 kHz) en cuanto llega.
+// The MEMS microphone goes through the ES8311 codec and arrives over I2S.
+// M5Unified records in the background; this task processes each block of 256
+// samples (16 ms at 16 kHz) as soon as it arrives.
 #pragma once
 
-// Configura e inicia el micrófono. Llamar en setup(), ANTES de arrancar las
-// tareas: el arranque del códec usa el bus I2C compartido con la IMU.
+// Configures and starts the microphone. Call it in setup(), BEFORE starting
+// the tasks: starting the codec uses the I2C bus shared with the IMU.
 bool audioBegin();
 
 void audioStartTask();

@@ -10,24 +10,25 @@
 static constexpr float DEG2RAD = 0.01745329252f;
 
 // ---- BMI270 ----
-// M5Unified deja el BMI270 con sus valores de fábrica: acelerómetro a 100 Hz
-// (±8 g) y giroscopio a 200 Hz (±2000 °/s). Subimos el acelerómetro a 200 Hz
-// para que los taps (golpes de pocos milisegundos) se detecten mejor.
+// M5Unified leaves the BMI270 at its defaults: accelerometer at 100 Hz (±8 g)
+// and gyroscope at 200 Hz (±2000 °/s). The accelerometer is raised to 200 Hz
+// so taps (knocks a few milliseconds long) are detected better.
 static constexpr uint8_t BMI270_ADDR    = 0x68;
 static constexpr uint8_t BMI270_ACC_CONF = 0x40;
-static constexpr uint8_t ACC_CONF_200HZ  = 0xA9;   // filtro "performance", promedio normal, ODR 200 Hz
+static constexpr uint8_t ACC_CONF_200HZ  = 0xA9;   // "performance" filter, normal averaging, ODR 200 Hz
 
-static constexpr float BETA_START = 2.5f;     // al arrancar: converge rápido a la orientación real
-static constexpr float BETA_RUN   = 0.06f;    // luego: suave, confía más en el giroscopio
+static constexpr float BETA_START = 2.5f;     // at startup: converge quickly to the real orientation
+static constexpr float BETA_RUN   = 0.06f;    // afterwards: smooth, trusts the gyroscope more
 static constexpr uint32_t START_MS = 1500;
 
-// ---- Botones ----
-// Lógica propia de clic / doble clic / mantener. (La de M5Unified usa el
-// mismo tiempo para "mantener" y para esperar el doble clic, y junta los
-// clics rápidos en series que no cuentan como clic ni doble clic.)
-static constexpr uint32_t HOLD_MS        = 600;  // presionado este tiempo = "mantener"
-static constexpr uint32_t DCLICK_WIN_MS  = 300;  // espera máxima entre los dos clics de un doble clic
-static constexpr uint32_t TAP_MUTE_MS    = 200;  // ignorar taps tras presionar/soltar un botón
+// ---- Buttons ----
+// Custom click / double-click / hold logic. (M5Unified's uses the same time
+// for "hold" and for the double-click wait, and groups fast clicks into
+// series that count as neither click nor double click.)
+static constexpr uint32_t HOLD_MS        = 600;  // pressed this long = "hold"
+static constexpr uint32_t DCLICK_WIN_MS  = 300;  // max wait between the two clicks of a double click
+static constexpr uint32_t TAP_MUTE_MS    = 200;  // ignore taps after a button press/release
+static constexpr uint32_t COMBO_HOLD_MS  = 1000; // KEY1 + KEY2 held together this long = toggle the lock
 
 struct ButtonLogic {
   bool wasDown = false;
@@ -35,29 +36,38 @@ struct ButtonLogic {
   uint32_t downMs = 0;
   uint32_t lastUpMs = 0;
   uint8_t pendingClicks = 0;
+  bool suppressed = false;   // part of a KEY1 + KEY2 combo: no hold or click until released
 
-  // Devuelve true en el instante en que se cumple el "mantener".
+  // Called while both keys are down: the combo is its own gesture, so this
+  // press must not also count as a hold or a click of this key.
+  void suppress() {
+    suppressed = true;
+    pendingClicks = 0;
+  }
+
+  // Returns true at the instant the "hold" is reached.
   bool update(bool down, uint32_t now, ButtonData& d) {
     bool holdEvent = false;
-    if (down && !wasDown) {            // se acaba de presionar
+    if (down && !wasDown) {            // just pressed
       d.presses++;
       downMs = now;
       holdFired = false;
     }
-    if (down && !holdFired && now - downMs >= HOLD_MS) {   // llegó a "mantener"
+    if (down && !holdFired && !suppressed && now - downMs >= HOLD_MS) {   // reached "hold"
       holdFired = true;
       d.holds++;
-      pendingClicks = 0;               // un "mantener" no es parte de un clic
+      pendingClicks = 0;               // a "hold" is not part of a click
       holdEvent = true;
     }
-    if (!down && wasDown) {            // se acaba de soltar
-      if (!holdFired) pendingClicks++;
+    if (!down && wasDown) {            // just released
+      if (!holdFired && !suppressed) pendingClicks++;
+      suppressed = false;
       lastUpMs = now;
     }
-    // Pasó la ventana del doble clic sin otro clic: decidir qué fue
+    // The double-click window passed with no other click: decide what it was
     if (!down && pendingClicks && now - lastUpMs > DCLICK_WIN_MS) {
       if (pendingClicks == 1) d.clicks++;
-      else d.dclicks++;                // 2 o más clics rápidos cuentan como doble clic
+      else d.dclicks++;                // 2 or more fast clicks count as a double click
       pendingClicks = 0;
     }
     d.pressed = down;
@@ -67,12 +77,12 @@ struct ButtonLogic {
   }
 };
 
-// ---- Sistema (batería y temperatura) ----
-// El voltaje de una batería de litio no baja en línea recta: se queda mucho
-// tiempo entre 3.7 y 3.9 V y cae rápido al final. Esta tabla (voltaje en
-// reposo -> %) da un porcentaje mucho más realista que una recta.
+// ---- System (battery and temperature) ----
+// A Li-ion battery's voltage does not drop in a straight line: it stays a long
+// time between 3.7 and 3.9 V and falls quickly at the end. This table (resting
+// voltage -> %) gives a much more realistic percentage than a straight line.
 static constexpr uint32_t SYSTEM_PERIOD_MS = 1000;
-static constexpr uint32_t CHARGE_HOLD_MS = 10000;  // el pin da huecos de varios segundos
+static constexpr uint32_t CHARGE_HOLD_MS = 10000;  // the pin has gaps of several seconds
 static const float LIPO_V[]   = {3.30f, 3.61f, 3.69f, 3.73f, 3.77f, 3.80f, 3.84f, 3.87f, 3.91f, 3.98f, 4.08f, 4.20f};
 static const float LIPO_PCT[] = {0,     5,     10,    20,    30,    40,    50,    60,    65,    75,    85,    100};
 
@@ -92,30 +102,32 @@ static void readSystem(SystemData& s) {
   int mv = M5.Power.getBatteryVoltage();
   if (mv > 2500 && mv < 4500) {
     float v = mv / 1000.0f;
-    // Suavizado de ~10 s: el voltaje salta con cada ráfaga de Wi-Fi
+    // ~10 s smoothing: voltage jumps with every Wi-Fi burst
     s.batVolt = s.valid ? s.batVolt + 0.1f * (v - s.batVolt) : v;
     s.batPct = lipoPercent(s.batVolt);
   }
-  s.usb = M5.Power.getVBUSVoltage() > 4000;   // mV; el cable USB da ~5 V
+  s.usb = M5.Power.getVBUSVoltage() > 4000;   // mV; the USB cable gives ~5 V
 
-  // El pin de estado del cargador (CHG_STAT, en el chip PM1) da lecturas
-  // sueltas de "no cargando" mientras carga. Por eso se cuenta como cargando
-  // si hubo al menos una lectura de carga en los últimos CHARGE_HOLD_MS.
+  // The charger status pin (CHG_STAT, on the PM1 chip) gives stray "not
+  // charging" readings while charging. So it counts as charging if there was
+  // at least one charging reading in the last CHARGE_HOLD_MS.
   static uint32_t lastChargingMs = 0;
   uint32_t now = millis();
   if (M5.Power.isCharging()) lastChargingMs = now;
   s.charging = s.usb && lastChargingMs != 0 && now - lastChargingMs < CHARGE_HOLD_MS;
 
-  s.tempC = temperatureRead();                // sensor interno del ESP32-S3
+  s.tempC = temperatureRead();                // ESP32-S3 internal sensor
   if (!s.valid)
-    Serial.printf("[sys] bateria %.2f V (%d%%), USB %s\n", s.batVolt, s.batPct, s.usb ? "si" : "no");
+    Serial.printf("[sys] battery %.2f V (%d%%), USB %s\n", s.batVolt, s.batPct, s.usb ? "yes" : "no");
   s.valid = true;
 }
 
 static ButtonLogic btnLogic[2];
+static uint32_t comboStartMs = 0;   // when both keys went down together (0 = not now)
+static bool comboFired = false;     // the lock was already toggled in this combo
 static Madgwick fusion;
 static MotionDetector motion;
-static float biasX = 0, biasY = 0, biasZ = 0; // sesgo del giroscopio (°/s), se aprende estando quieto
+static float biasX = 0, biasY = 0, biasZ = 0; // gyroscope bias (°/s), learned while still
 
 static void sensorsTask(void*) {
   const TickType_t period = pdMS_TO_TICKS(1000 / SENSOR_HZ);
@@ -132,35 +144,59 @@ static void sensorsTask(void*) {
     vTaskDelayUntil(&lastWake, period);
     uint32_t now = millis();
 
-    // ---- Sistema (1 vez por segundo; también usa el I2C) ----
+    // ---- System (once per second; also uses I2C) ----
     if (!sys.valid || now - lastSystemMs >= SYSTEM_PERIOD_MS) {
       lastSystemMs = now;
       readSystem(sys);
       gState.setSystem(sys);
     }
 
-    // ---- Botones ----
-    M5.update();   // lee los pines de los botones (con antirrebote)
+    // ---- Buttons ----
+    M5.update();   // reads the button pins (debounced)
     bool aDown = M5.BtnA.isPressed(), bDown = M5.BtnB.isPressed();
     if (aDown != d.btn[0].pressed || bDown != d.btn[1].pressed)
-      motion.suppressTapsUntil(now + TAP_MUTE_MS);   // el clic del botón no es un tap
+      motion.suppressTapsUntil(now + TAP_MUTE_MS);   // the button click is not a tap
+
+    // KEY1 + KEY2 held together for COMBO_HOLD_MS = toggle the recalibration
+    // lock. One toggle per combo: both keys must be released before the next.
+    if (aDown && bDown) {
+      btnLogic[0].suppress();
+      btnLogic[1].suppress();
+      if (comboStartMs == 0) comboStartMs = now | 1;   // never 0 while active
+      if (!comboFired && now - comboStartMs >= COMBO_HOLD_MS) {
+        comboFired = true;
+        bool locked = !gState.locked();
+        gState.setLocked(locked);
+        d.lockChangedMs = now | 1;
+        Serial.printf("[btn] recalibration %s\n", locked ? "LOCKED" : "unlocked");
+      }
+    } else {
+      comboStartMs = 0;
+      if (!aDown && !bDown) comboFired = false;
+    }
+
     bool aHold = btnLogic[0].update(aDown, now, d.btn[0]);
     bool bHold = btnLogic[1].update(bDown, now, d.btn[1]);
 
-    // KEY1 mantenido = "reiniciar referencias": nuevo frente (yaw 0) y
-    // recalibrar el ruido ambiental del micrófono, todo de una vez.
-    // KEY2 mantenido = solo recalibrar el micrófono.
-    if (aHold || bHold) gState.requestMicCalibrate();
+    // KEY1 hold = "reset references": new front (yaw 0) and recalibrate the
+    // microphone's room noise, all at once.
+    // KEY2 hold = recalibrate the microphone only.
+    // While locked, the holds still reach TD as button events, but they do
+    // not recalibrate anything.
+    bool locked = gState.locked();
+    if ((aHold || bHold) && locked) d.lockDeniedMs = now | 1;
+    if ((aHold || bHold) && !locked) gState.requestMicCalibrate();
 
-    // KEY1 mantenido (o pedido desde TD) = este es el nuevo "frente" (yaw 0)
-    bool zeroYaw = aHold || gState.takeYawZeroRequest();
+    // KEY1 hold (or a request from TD) = this is the new "front" (yaw 0).
+    // (TD requests are already filtered by the lock in net.cpp.)
+    bool zeroYaw = (aHold && !locked) || gState.takeYawZeroRequest();
     if (zeroYaw) {
       fusion.zeroYaw();
       d.yawZeroedMs = now;
     }
 
     // ---- IMU ----
-    // M5Unified ya corrige la orientación de los ejes del BMI270 en el StickS3.
+    // M5Unified already remaps the BMI270 axes for the StickS3.
     if (!M5.Imu.update()) {
       gState.setSensors(d);
       continue;
@@ -179,7 +215,7 @@ static void sensorsTask(void*) {
     if (now - startMs > START_MS) fusion.setBeta(BETA_RUN);
     fusion.update(d.gx * DEG2RAD, d.gy * DEG2RAD, d.gz * DEG2RAD, d.ax, d.ay, d.az, dt);
 
-    // Aceleración lineal = medida - gravedad estimada
+    // Linear acceleration = measured - estimated gravity
     float grx, gry, grz;
     fusion.gravity(grx, gry, grz);
     d.lx = d.ax - grx;  d.ly = d.ay - gry;  d.lz = d.az - grz;
@@ -190,7 +226,7 @@ static void sensorsTask(void*) {
     d.pitch = fusion.pitch();
     d.yaw = fusion.yaw();
 
-    // ---- Eventos de movimiento ----
+    // ---- Motion events ----
     float linMag = sqrtf(d.lx * d.lx + d.ly * d.ly + d.lz * d.lz);
     float gyroMag = sqrtf(d.gx * d.gx + d.gy * d.gy + d.gz * d.gz);
     float accMag = sqrtf(d.ax * d.ax + d.ay * d.ay + d.az * d.az);
@@ -202,9 +238,9 @@ static void sensorsTask(void*) {
     d.taps = ev.taps;
     d.shakes = ev.shakes;
 
-    // Sesgo del giroscopio: cuando el stick está quieto, lo que marca el
-    // giroscopio es error puro. Lo aprendemos despacio y lo restamos.
-    // Esto reduce mucho la deriva del yaw.
+    // Gyroscope bias: when the stick is still, whatever the gyroscope reads is
+    // pure error. Learn it slowly and subtract it. This greatly reduces yaw
+    // drift.
     if (ev.still) {
       const float k = 0.01f;
       biasX += k * (raw.gyro.x - biasX);
@@ -219,12 +255,12 @@ static void sensorsTask(void*) {
 
 void sensorsStartTask() {
   if (!M5.Imu.isEnabled()) {
-    Serial.println("[imu] ERROR: no se detecto la IMU");
+    Serial.println("[imu] ERROR: IMU not detected");
   } else {
     M5.In_I2C.writeRegister8(BMI270_ADDR, BMI270_ACC_CONF, ACC_CONF_200HZ, 400000);
     uint8_t v = M5.In_I2C.readRegister8(BMI270_ADDR, BMI270_ACC_CONF, 400000);
-    Serial.printf("[imu] BMI270 ACC_CONF=0x%02X (%s)\n", v, v == ACC_CONF_200HZ ? "200 Hz" : "no se pudo cambiar");
+    Serial.printf("[imu] BMI270 ACC_CONF=0x%02X (%s)\n", v, v == ACC_CONF_200HZ ? "200 Hz" : "could not change it");
   }
-  // Núcleo 1, prioridad un poco menor que la red.
+  // Core 1, slightly lower priority than the network.
   xTaskCreatePinnedToCore(sensorsTask, "sensors", 6144, nullptr, 5, nullptr, 1);
 }

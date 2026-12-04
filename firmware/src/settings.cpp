@@ -4,7 +4,7 @@
 
 static const char* NS = "s3bridge";
 
-// Nombre por defecto con los últimos 4 dígitos de la MAC: "s3stick-b8c4"
+// Default name built from the last 4 hex digits of the MAC: "s3stick-b8c4"
 static String defaultName() {
   uint8_t mac[6];
   WiFi.macAddress(mac);

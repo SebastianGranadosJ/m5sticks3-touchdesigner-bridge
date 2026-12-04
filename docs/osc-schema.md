@@ -119,6 +119,7 @@ Sent in its own bundle (same port) because it would not fit in one Wi-Fi packet 
 | `/s3/sys/bat/charging` | int 0/1 | the charger is charging the battery | 1d |
 | `/s3/sys/usb` | int 0/1 | USB cable connected (external power) | 1d |
 | `/s3/sys/temp` | float °C | ESP32-S3 internal die temperature (runs 20–30 °C above room temperature; it is not an ambient sensor) | 1d |
+| `/s3/sys/locked` | int 0/1 | recalibration lock (see below): 1 = yaw zero and mic recalibration are refused | 1e |
 | `/s3/sys/rssi` | int dBm | Wi-Fi signal (−50 excellent, −70 weak, −80 unusable) | 1d |
 | `/s3/sys/hz` | float | sensor bundles actually sent in the last second (should be 100) | 1d |
 | `/s3/sys/txerr` | int counter | failed sends since boot (Wi-Fi out of buffers); should stay at or near 0 | 1d |
@@ -135,7 +136,9 @@ In TouchDesigner the OSC In CHOP strips the `/s3` segment, so channels are named
 |---|---|---|---|
 | `/s3/ctrl/hello` | int dataPort | Reply to `/s3/hello`: "send your data to me on this port" | 1a |
 | `/s3/ctrl/ping` | int | Heartbeat, twice per second | 1a |
-| `/s3/ctrl/yaw/zero` | (none) | Make the current heading yaw = 0° | 1b |
-| `/s3/ctrl/mic/calibrate` | (none) | Re-measure the room noise (2 s, keep quiet) | 1c |
+| `/s3/ctrl/yaw/zero` | (none) | Make the current heading yaw = 0° (ignored while locked) | 1b |
+| `/s3/ctrl/mic/calibrate` | (none) | Re-measure the room noise (2 s, keep quiet; ignored while locked) | 1c |
+
+**Recalibration lock.** Hold **KEY1 + KEY2 together for 1 s** to lock recalibration: from then on neither the keys nor TD can re-center the yaw or recalibrate the mic. A padlock appears next to the version on the stick's screen and `/s3/sys/locked` becomes 1. Hold both keys again for 1 s to unlock. While locked, KEY1/KEY2 holds still arrive in TD as normal button events (`/s3/btn/*/long`); they just do not recalibrate. The two-key combo itself never counts as a hold or click of either key. The lock lives in RAM: rebooting the stick unlocks it (and recalibrates the mic, as on every boot).
 
 Phase 2 (screen text/color, tones, brightness, IR) will add more `/s3/ctrl/...` commands here.

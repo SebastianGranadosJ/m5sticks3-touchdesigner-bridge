@@ -1,12 +1,12 @@
 """
-S3Bridge - canal de control (puerto Controlport, por defecto 9002).
+S3Bridge - control channel (Controlport, 9002 by default).
 
-El stick, mientras no encuentra a TouchDesigner, manda cada segundo por
-broadcast:   /s3/hello  <nombre> <ip> <puerto_del_stick> <version_fw>
+While the stick has not found TouchDesigner, it broadcasts every second:
+    /s3/hello  <name> <ip> <stick_port> <fw_version>
 
-Aqui le respondemos /s3/ctrl/hello <Dataport> a su IP. Desde ese momento el
-stick manda los datos directo (unicast) a este PC, al puerto Dataport, donde
-los recibe el OSC In CHOP 'oscin_data'.
+Here we answer /s3/ctrl/hello <Dataport> to its IP. From then on the stick
+sends its data straight (unicast) to this PC on Dataport, where the OSC In
+CHOP 'oscin_data' receives it.
 """
 
 import time
@@ -20,7 +20,7 @@ def onReceiveOSC(dat, rowIndex, message, byteData, timeStamp, address, args, pee
 	name = str(args[0]) if len(args) > 0 else ''
 	stick_port = int(args[2]) if len(args) > 2 else 9001
 	fw = str(args[3]) if len(args) > 3 else ''
-	stick_ip = peer.address          # IP real de donde llego el paquete
+	stick_ip = peer.address          # actual IP the packet came from
 
 	out = op('oscout_control')
 	if out.par.address.eval() != stick_ip:

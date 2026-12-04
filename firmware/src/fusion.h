@@ -1,17 +1,18 @@
-// Fusión de sensores con el filtro de Madgwick (versión de 6 ejes).
+// Sensor fusion with the Madgwick filter (6-axis version).
 //
-// La idea, en simple:
-//  - El giroscopio dice cuánto giró el stick en cada instante. Es suave y
-//    rápido, pero si solo sumas giros, el error se acumula (deriva).
-//  - El acelerómetro, cuando el stick no se mueve mucho, dice dónde está
-//    "abajo" (la gravedad). Es ruidoso, pero no se acumula.
-//  - Madgwick usa el giroscopio y corrige poco a poco con el acelerómetro.
-//    beta = cuánto confía en el acelerómetro (más alto = corrige más rápido
-//    pero tiembla más).
+// The idea, in short:
+//  - The gyroscope says how much the stick rotated at each instant. It is
+//    smooth and fast, but if you only add up rotations the error accumulates
+//    (drift).
+//  - The accelerometer, when the stick is not moving much, says where "down"
+//    is (gravity). It is noisy, but its error does not accumulate.
+//  - Madgwick integrates the gyroscope and slowly corrects it with the
+//    accelerometer. beta = how much it trusts the accelerometer (higher =
+//    corrects faster but jitters more).
 //
-// El acelerómetro corrige pitch y roll, pero NO el yaw (girar sobre el eje
-// vertical no cambia dónde está la gravedad). Sin magnetómetro, el yaw deriva
-// lentamente: por eso existe zeroYaw() para fijar el "frente" con un botón.
+// The accelerometer corrects pitch and roll, but NOT yaw (turning around the
+// vertical axis does not change where gravity is). Without a magnetometer yaw
+// drifts slowly: that is why zeroYaw() exists, to set the "front" with a button.
 #pragma once
 #include <math.h>
 
@@ -23,26 +24,26 @@ class Madgwick {
  public:
   void setBeta(float b) { beta_ = b; }
 
-  // gx,gy,gz en rad/s; ax,ay,az en cualquier unidad (se normaliza); dt en s.
+  // gx,gy,gz in rad/s; ax,ay,az in any unit (normalized); dt in s.
   void update(float gx, float gy, float gz, float ax, float ay, float az, float dt);
 
   const Quat& q() const { return q_; }
 
-  // Ángulos en grados, tipo avión (ver fusion.cpp para los ejes):
-  // pitch = nariz arriba +, roll = ala derecha abajo +, yaw = a la derecha +.
-  // El yaw ya trae aplicado zeroYaw().
+  // Aircraft-style angles in degrees (see fusion.cpp for the axes):
+  // pitch = nose up +, roll = right wing down +, yaw = turn right +.
+  // Yaw already has zeroYaw() applied.
   float roll() const;
   float pitch() const;
   float yaw() const;
 
-  // Cuaternión con el yaw ya re-centrado.
+  // Quaternion with yaw already re-centered.
   Quat qZeroed() const;
 
-  // Gravedad estimada en el marco del stick (en g): sirve para quitarla del
-  // acelerómetro y obtener la aceleración "lineal" (solo el movimiento).
+  // Estimated gravity in the stick frame (in g): subtract it from the
+  // accelerometer to get "linear" acceleration (motion only).
   void gravity(float& x, float& y, float& z) const;
 
-  // Toma el yaw actual como el nuevo cero.
+  // Takes the current yaw as the new zero.
   void zeroYaw() { yawOffset_ = rawYawRad(); }
 
  private:
