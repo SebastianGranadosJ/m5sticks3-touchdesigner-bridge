@@ -57,6 +57,16 @@ struct AudioData {
   uint32_t frames = 0;            // bloques procesados (sirve para saber si el mic vive)
 };
 
+// Datos del sistema (se leen una vez por segundo)
+struct SystemData {
+  bool  valid = false;            // ya hubo al menos una lectura
+  float batVolt = 0;              // voltaje de la batería (V), suavizado
+  int   batPct = 0;               // 0..100, estimado con la curva de una batería de litio
+  bool  charging = false;         // el cargador está cargando
+  bool  usb = false;              // hay cable USB (alimentación externa)
+  float tempC = 0;                // temperatura interna del chip (°C)
+};
+
 struct NetStatus {
   bool     wifi = false;          // conectado a la red
   uint32_t ip = 0;                // IP del stick
@@ -65,6 +75,8 @@ struct NetStatus {
   bool     manualTarget = false;  // la IP de TD se fijó a mano en el portal
   float    sendHz = 0;            // bundles enviados por segundo (medido)
   int8_t   rssi = 0;              // señal Wi-Fi en dBm
+  uint32_t txErrors = 0;          // envíos fallidos desde el arranque (UDP sin memoria, etc.)
+  float    maxGapMs = 0;          // mayor separación entre dos envíos en el último segundo
 };
 
 class SharedState {
@@ -78,6 +90,9 @@ class SharedState {
   void setNet(const NetStatus& n)      { portENTER_CRITICAL(&mux_); net_ = n; portEXIT_CRITICAL(&mux_); }
   NetStatus net()                      { portENTER_CRITICAL(&mux_); NetStatus n = net_; portEXIT_CRITICAL(&mux_); return n; }
 
+  void setSystem(const SystemData& s)  { portENTER_CRITICAL(&mux_); sys_ = s; portEXIT_CRITICAL(&mux_); }
+  SystemData system()                  { portENTER_CRITICAL(&mux_); SystemData s = sys_; portEXIT_CRITICAL(&mux_); return s; }
+
   // Pedidos de otras tareas a la tarea de sensores (ej. TD pide re-centrar el yaw)
   void requestYawZero()                { yawZeroReq_ = true; }
   bool takeYawZeroRequest()            { bool r = yawZeroReq_; yawZeroReq_ = false; return r; }
@@ -89,6 +104,7 @@ class SharedState {
   SensorData sensors_;
   AudioData audio_;
   NetStatus net_;
+  SystemData sys_;
   volatile bool yawZeroReq_ = false;
   volatile bool micCalReq_ = false;
 };

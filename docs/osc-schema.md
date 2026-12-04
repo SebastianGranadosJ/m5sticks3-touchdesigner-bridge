@@ -110,9 +110,24 @@ Sent in its own bundle (same port) because it would not fit in one Wi-Fi packet 
 
 **Noise calibration.** For 2 s after boot the stick measures the room noise of every band and uses it as that band's zero. Keep quiet meanwhile. To recalibrate (e.g. you moved to a noisier room): hold **KEY2** (mic only) or **KEY1** (mic + yaw reset) for 0.6 s, or send `/s3/ctrl/mic/calibrate`. If the room gets quieter the floor follows down by itself; it never rises by itself, so a long song is not "learned" as noise.
 
-In TouchDesigner the OSC In CHOP strips the `/s3` segment, so channels are named `seq`, `imu/acc/x`, `orient/yaw`, `btn/a/click`, …
+### System (separate bundle at 2 Hz)
 
-> Planned (not implemented yet): battery / temperature / RSSI.
+| Address | Type | Meaning | Since |
+|---|---|---|---|
+| `/s3/sys/bat/level` | float 0..1 | battery charge, estimated from the voltage with a Li-ion discharge curve | 1d |
+| `/s3/sys/bat/volt` | float V | battery voltage, smoothed over ~10 s | 1d |
+| `/s3/sys/bat/charging` | int 0/1 | the charger is charging the battery | 1d |
+| `/s3/sys/usb` | int 0/1 | USB cable connected (external power) | 1d |
+| `/s3/sys/temp` | float °C | ESP32-S3 internal die temperature (runs 20–30 °C above room temperature; it is not an ambient sensor) | 1d |
+| `/s3/sys/rssi` | int dBm | Wi-Fi signal (−50 excellent, −70 weak, −80 unusable) | 1d |
+| `/s3/sys/hz` | float | sensor bundles actually sent in the last second (should be 100) | 1d |
+| `/s3/sys/txerr` | int counter | failed sends since boot (Wi-Fi out of buffers); should stay at or near 0 | 1d |
+| `/s3/sys/gap` | float ms | longest time between two sensor bundles in the last second (≈10 is perfect) | 1d |
+| `/s3/sys/uptime` | float s | seconds since the stick booted | 1d |
+
+The battery level is only an estimate: while charging the voltage reads higher than it really is, and under heavy Wi-Fi load slightly lower. It is good enough for "full / half / almost empty", not for exact minutes left.
+
+In TouchDesigner the OSC In CHOP strips the `/s3` segment, so channels are named `seq`, `imu/acc/x`, `orient/yaw`, `btn/a/click`, …
 
 ## TouchDesigner → stick
 

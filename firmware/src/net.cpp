@@ -65,6 +65,17 @@ static uint16_t tdDataPort = PORT_TD_DATA;
 static bool manualTarget = false;
 static uint32_t lastHeardMs = 0; // última vez que TD nos habló
 static bool tdAlive = false;
+static uint32_t txErrors = 0;    // envíos fallidos (normalmente por falta de búferes de Wi-Fi)
+
+// Manda lo que haya en `osc` a TouchDesigner y cuenta los fallos.
+static void sendToTd() {
+  bool ok = udp.beginPacket(tdIp, tdDataPort);
+  if (ok) {
+    udp.write(osc.data(), osc.size());
+    ok = udp.endPacket();
+  }
+  if (!ok) txErrors++;
+}
 
 static void sendHello() {
   osc.reset();   // mensaje suelto: no debe quedar pegado al último bundle de sensores
@@ -173,9 +184,7 @@ static void sendSensors() {
     Serial.printf("[net] bundle de sensores: %u bytes (max %u)\n", unsigned(osc.size()), unsigned(OscWriter::CAPACITY));
     sizeLogged = true;
   }
-  udp.beginPacket(tdIp, tdDataPort);
-  udp.write(osc.data(), osc.size());
-  udp.endPacket();
+  sendToTd();
 }
 
 // Segundo bundle (50 Hz): todo el micrófono. Va aparte porque junto con los
@@ -199,9 +208,27 @@ static void sendAudio() {
     osc.addFloat(addr, a.bands[b]);
   }
   if (!osc.ok()) return;
-  udp.beginPacket(tdIp, tdDataPort);
-  udp.write(osc.data(), osc.size());
-  udp.endPacket();
+  sendToTd();
+}
+
+// Tercer bundle (2 Hz): batería, temperatura y salud de la conexión.
+static void sendSystem(const NetStatus& st) {
+  SystemData sys = gState.system();
+  osc.beginBundle();
+  if (sys.valid) {
+    osc.addFloat(OSC_PREFIX "/sys/bat/level", sys.batPct / 100.0f);
+    osc.addFloat(OSC_PREFIX "/sys/bat/volt", sys.batVolt);
+    osc.addInt(OSC_PREFIX "/sys/bat/charging", sys.charging);
+    osc.addInt(OSC_PREFIX "/sys/usb", sys.usb);
+    osc.addFloat(OSC_PREFIX "/sys/temp", sys.tempC);
+  }
+  osc.addInt(OSC_PREFIX "/sys/rssi", st.rssi);
+  osc.addFloat(OSC_PREFIX "/sys/hz", st.sendHz);
+  osc.addInt(OSC_PREFIX "/sys/txerr", int32_t(st.txErrors));
+  osc.addFloat(OSC_PREFIX "/sys/gap", st.maxGapMs);
+  osc.addFloat(OSC_PREFIX "/sys/uptime", millis() / 1000.0f);
+  if (!osc.ok()) return;
+  sendToTd();
 }
 
 static void netTask(void*) {
@@ -213,6 +240,8 @@ static void netTask(void*) {
   const TickType_t period = pdMS_TO_TICKS(1000 / SEND_HZ);
   TickType_t lastWake = xTaskGetTickCount();
   uint32_t lastHelloMs = 0, hzWindowMs = millis(), sentInWindow = 0;
+  uint32_t lastSendUs = 0;
+  float gapMaxMs = 0;
   NetStatus st;
 
   for (;;) {
@@ -238,10 +267,17 @@ static void netTask(void*) {
 
     // Con IP manual se envía siempre; en automático, solo cuando TD respondió.
     if (wifiOk && (tdAlive || manualTarget) && uint32_t(tdIp) != 0) {
+      uint32_t us = micros();
+      if (lastSendUs != 0) gapMaxMs = max(gapMaxMs, (us - lastSendUs) / 1000.0f);
+      lastSendUs = us;
       sendSensors();
       sentInWindow++;
       static uint32_t cycle = 0;
-      if (++cycle % AUDIO_SEND_DIV == 0) sendAudio();
+      ++cycle;
+      if (cycle % AUDIO_SEND_DIV == 0) sendAudio();
+      if (cycle % (SEND_HZ / SYSTEM_SEND_HZ) == 1) sendSystem(st);
+    } else {
+      lastSendUs = 0;
     }
 
     if (now - hzWindowMs >= 1000) {
@@ -249,7 +285,10 @@ static void netTask(void*) {
       sentInWindow = 0;
       hzWindowMs = now;
       st.rssi = int8_t(WiFi.RSSI());
+      st.maxGapMs = gapMaxMs;
+      gapMaxMs = 0;
     }
+    st.txErrors = txErrors;
     st.wifi = wifiOk;
     st.ip = uint32_t(WiFi.localIP());
     st.td = tdAlive;

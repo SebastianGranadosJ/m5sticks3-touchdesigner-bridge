@@ -21,6 +21,7 @@ constexpr uint32_t SENSOR_HZ = 200;   // lectura de la IMU
 constexpr uint32_t SEND_HZ   = 100;   // envío del bundle OSC a TD
 constexpr uint32_t DISPLAY_HZ = 5;    // redibujo de pantalla (no afecta el envío)
 constexpr uint32_t AUDIO_SEND_DIV = 2; // el bundle de audio sale cada 2 ciclos = 50 Hz
+constexpr uint32_t SYSTEM_SEND_HZ = 2;  // bundle del sistema (batería, temperatura...): 2 veces por segundo
 
 constexpr int AUDIO_BANDS = 16;       // bandas de la FFT
 

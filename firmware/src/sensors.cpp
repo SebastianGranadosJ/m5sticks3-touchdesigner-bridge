@@ -67,6 +67,51 @@ struct ButtonLogic {
   }
 };
 
+// ---- Sistema (batería y temperatura) ----
+// El voltaje de una batería de litio no baja en línea recta: se queda mucho
+// tiempo entre 3.7 y 3.9 V y cae rápido al final. Esta tabla (voltaje en
+// reposo -> %) da un porcentaje mucho más realista que una recta.
+static constexpr uint32_t SYSTEM_PERIOD_MS = 1000;
+static constexpr uint32_t CHARGE_HOLD_MS = 3000;
+static const float LIPO_V[]   = {3.30f, 3.61f, 3.69f, 3.73f, 3.77f, 3.80f, 3.84f, 3.87f, 3.91f, 3.98f, 4.08f, 4.20f};
+static const float LIPO_PCT[] = {0,     5,     10,    20,    30,    40,    50,    60,    65,    75,    85,    100};
+
+static int lipoPercent(float v) {
+  const int n = sizeof(LIPO_V) / sizeof(LIPO_V[0]);
+  if (v <= LIPO_V[0]) return 0;
+  if (v >= LIPO_V[n - 1]) return 100;
+  for (int i = 1; i < n; i++)
+    if (v < LIPO_V[i]) {
+      float t = (v - LIPO_V[i - 1]) / (LIPO_V[i] - LIPO_V[i - 1]);
+      return int(LIPO_PCT[i - 1] + t * (LIPO_PCT[i] - LIPO_PCT[i - 1]) + 0.5f);
+    }
+  return 100;
+}
+
+static void readSystem(SystemData& s) {
+  int mv = M5.Power.getBatteryVoltage();
+  if (mv > 2500 && mv < 4500) {
+    float v = mv / 1000.0f;
+    // Suavizado de ~10 s: el voltaje salta con cada ráfaga de Wi-Fi
+    s.batVolt = s.valid ? s.batVolt + 0.1f * (v - s.batVolt) : v;
+    s.batPct = lipoPercent(s.batVolt);
+  }
+  s.usb = M5.Power.getVBUSVoltage() > 4000;   // mV; el cable USB da ~5 V
+
+  // El pin de estado del cargador (CHG_STAT, en el chip PM1) da lecturas
+  // sueltas de "no cargando" mientras carga. Por eso se cuenta como cargando
+  // si hubo al menos una lectura de carga en los últimos CHARGE_HOLD_MS.
+  static uint32_t lastChargingMs = 0;
+  uint32_t now = millis();
+  if (M5.Power.isCharging()) lastChargingMs = now;
+  s.charging = s.usb && lastChargingMs != 0 && now - lastChargingMs < CHARGE_HOLD_MS;
+
+  s.tempC = temperatureRead();                // sensor interno del ESP32-S3
+  if (!s.valid)
+    Serial.printf("[sys] bateria %.2f V (%d%%), USB %s\n", s.batVolt, s.batPct, s.usb ? "si" : "no");
+  s.valid = true;
+}
+
 static ButtonLogic btnLogic[2];
 static Madgwick fusion;
 static MotionDetector motion;
@@ -78,12 +123,21 @@ static void sensorsTask(void*) {
   const uint32_t startMs = millis();
   uint32_t lastUs = micros();
   SensorData d;
+  SystemData sys;
+  uint32_t lastSystemMs = 0;
 
   fusion.setBeta(BETA_START);
 
   for (;;) {
     vTaskDelayUntil(&lastWake, period);
     uint32_t now = millis();
+
+    // ---- Sistema (1 vez por segundo; también usa el I2C) ----
+    if (!sys.valid || now - lastSystemMs >= SYSTEM_PERIOD_MS) {
+      lastSystemMs = now;
+      readSystem(sys);
+      gState.setSystem(sys);
+    }
 
     // ---- Botones ----
     M5.update();   // lee los pines de los botones (con antirrebote)
