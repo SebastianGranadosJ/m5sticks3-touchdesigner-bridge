@@ -20,6 +20,7 @@ Sensor data goes out at **100 Hz**, audio at 50 Hz and system info at 2 Hz. The 
 | `touchdesigner/bridge.toe` | Example project with S3Bridge already in it (used to develop the .tox) |
 | `touchdesigner/scripts/` | Source of the S3Bridge scripts (synced into `bridge.toe`) |
 | `docs/osc-schema.md` | Every OSC address, unit and range |
+| `tools/stick_screenshot.py` | Saves a screenshot of the stick's screen over USB (for making visuals) |
 
 ## You need
 
@@ -61,21 +62,24 @@ That's it. The stick broadcasts `/s3/hello` on the network; S3Bridge replies, an
 
 ### Outputs
 
-S3Bridge has one output per data group. **TouchDesigner orders component outputs alphabetically by name**, so the CHOP outputs are, from top to bottom:
+S3Bridge has one output per data group. **TouchDesigner orders component outputs alphabetically by name**, so from top to bottom they are:
 
 | # | Output | Channels |
 |---|---|---|
 | 0 | `out_buttons` | `btn/a`, `btn/b` (pressed), `…/hold` (held past 0.6 s), `…/press`, `…/click`, `…/dclick`, `…/long` |
-| 1 | `out_imu` | `imu/acc/*` (g), `imu/gyro/*` (°/s), `imu/lin/*` (g, gravity removed) |
-| 2 | `out_mic` | `mic/level`, `mic/rms`, `mic/peak`, `mic/db`, `mic/band/0…15`, `mic/beat`, `mic/calibrating` |
-| 3 | `out_motion` | `motion/energy`, `motion/still`, `motion/shaking`, `motion/tap`, `motion/shake` |
-| 4 | `out_orient` | `orient/quat/*`, `orient/pitch`, `orient/roll`, `orient/yaw` (−180…180), `orient/yaw360` (0…360) |
-| 5 | `out_raw` | everything, exactly as received |
-| 6 | `out_sys` | `sys/bat/level` (0…1), `sys/bat/volt`, `sys/bat/charging`, `sys/usb`, `sys/temp`, `sys/rssi`, `sys/hz`, `sys/txerr`, `sys/gap`, `sys/uptime`, `sys/locked` |
+| 1 | `out_demo` | TOP: the demo image, 1280×720 |
+| 2 | `out_imu` | `imu/acc/*` (g), `imu/gyro/*` (°/s), `imu/lin/*` (g, gravity removed) |
+| 3 | `out_mic` | `mic/level`, `mic/rms`, `mic/peak`, `mic/db`, `mic/band/0…15`, `mic/beat`, `mic/calibrating` |
+| 4 | `out_motion` | `motion/energy`, `motion/still`, `motion/shaking`, `motion/tap`, `motion/shake` |
+| 5 | `out_orient` | `orient/quat/*`, `orient/pitch`, `orient/roll`, `orient/yaw` (−180…180), `orient/yaw360` (0…360) |
+| 6 | `out_raw` | everything, exactly as received |
+| 7 | `out_sys` | `sys/bat/level` (0…1), `sys/bat/volt`, `sys/bat/charging`, `sys/usb`, `sys/temp`, `sys/rssi`, `sys/hz`, `sys/txerr`, `sys/gap`, `sys/uptime`, `sys/locked` |
 
-Plus one TOP output, `out_demo` (the demo image, 1280×720).
+Hover over a connector in TouchDesigner to see its name.
 
 **Events are pulses.** On the stick, events (click, tap, beat…) are counters that only go up, so none is lost if a packet drops. In the grouped outputs S3Bridge turns them into **1-frame pulses** (1 on the frame the event happens, 0 otherwise), ready to trigger things. `out_raw` keeps the raw counters.
+
+**Keep the timeline playing.** Pulses, smoothing and anything time-based in TouchDesigner stop while the timeline is paused (the play button at the bottom of the window). `out_raw` still updates, but the grouped outputs freeze.
 
 ### Parameters (Bridge page)
 
@@ -94,6 +98,10 @@ The panel's buttons do the same as these parameters.
 
 The built-in demo shows a 3D model of the stick that follows your hand, the microphone bars (the background flashes on each beat), live indicators for every button and motion event, and the recalibration lock state. Use it to check that everything works, then turn **Test demo** off.
 
+### A complete example project
+
+[m5sticks3-eye](https://github.com/SebastianGranadosJ/m5sticks3-eye) is a separate project built on this bridge: a 3D eye in TouchDesigner whose gaze follows the stick, plus a matching eye on the stick's own screen while it is locked. Use it as a template for your own projects.
+
 ## Buttons on the stick
 
 | Gesture | Action |
@@ -103,7 +111,9 @@ The built-in demo shows a 3D model of the stick that follows your hand, the micr
 | Hold **KEY1 + KEY2** 1 s | Lock / unlock recalibration |
 | Hold **KEY1 + KEY2** at power-on | Factory reset (erase Wi-Fi and settings) |
 
-**Recalibration lock.** Once your setup is right, lock it so nobody re-centers the yaw or recalibrates the mic by accident. While locked, neither the keys nor TouchDesigner can recalibrate; a padlock shows on the stick's screen and `sys/locked` is 1. Single-key holds still reach TouchDesigner as normal button events. Rebooting the stick unlocks it.
+**Recalibration lock.** Once your setup is right, lock it so nobody re-centers the yaw or recalibrates the mic by accident. While locked, neither the keys nor TouchDesigner can recalibrate and `sys/locked` is 1. Single-key holds still reach TouchDesigner as normal button events. Rebooting the stick unlocks it.
+
+**Lock visual.** Locking also turns the stick's screen into a show piece: after the "Recalibration LOCKED" message, the status page gives way to a **lock visual**. The firmware ships a minimal example (a circle that follows the tilt and pulses with the music); unlock and the status page comes back. Visuals are modular: write your own in a single C++ class, in this repo or in your own project. See [firmware/src/visuals/README.md](firmware/src/visuals/README.md).
 
 ## Good to know
 
@@ -139,22 +149,27 @@ Este proyecto manda en tiempo real todos los sensores del **M5Stack StickS3** a 
 
 ### Qué sale del componente
 
-Cada grupo de datos tiene su salida. TouchDesigner ordena las salidas **alfabéticamente**: `out_buttons`, `out_imu`, `out_mic`, `out_motion`, `out_orient`, `out_raw`, `out_sys` y la salida TOP `out_demo`. Los eventos (clic, tap, beat…) salen como **pulsos de un cuadro**, listos para disparar cosas; `out_raw` trae los contadores tal como llegan. El detalle de cada canal está en [docs/osc-schema.md](docs/osc-schema.md).
+Cada grupo de datos tiene su salida. TouchDesigner ordena las salidas **alfabéticamente**: `out_buttons`, `out_demo` (la imagen de la demo), `out_imu`, `out_mic`, `out_motion`, `out_orient`, `out_raw` y `out_sys`. Los eventos (clic, tap, beat…) salen como **pulsos de un cuadro**, listos para disparar cosas; `out_raw` trae los contadores tal como llegan. El detalle de cada canal está en [docs/osc-schema.md](docs/osc-schema.md).
 
 ### Botones del stick
 
 - **Mantener KEY1** (frontal) 0.6 s: el frente actual pasa a ser yaw 0 y se recalibra el micrófono.
 - **Mantener KEY2** (lateral) 0.6 s: solo recalibra el micrófono.
-- **Mantener KEY1 + KEY2** 1 s: bloquea o desbloquea la recalibración. Bloqueado, ni los botones ni TouchDesigner pueden recalibrar, y en la pantalla del stick aparece un candado. Al reiniciar se desbloquea.
+- **Mantener KEY1 + KEY2** 1 s: bloquea o desbloquea la recalibración. Bloqueado, ni los botones ni TouchDesigner pueden recalibrar. Al reiniciar se desbloquea.
+
+**Visual del bloqueo.** Al bloquear, la pantalla del stick deja de mostrar el estado y pasa a una **visual**. El firmware trae un ejemplo mínimo (un círculo que sigue la inclinación y late con la música). Pensado para shows. Puedes crear tus propias visuales con una clase de C++, aquí o en tu propio proyecto: la guía está en [firmware/src/visuals/README.md](firmware/src/visuals/README.md).
 - **KEY1 + KEY2 al encender:** borra el Wi-Fi y la configuración.
 
 ### La demo
 
 S3Bridge trae una demo encendida por defecto: un modelo 3D del stick que sigue tu mano, las barras del micrófono, los eventos de botones y movimiento, y el estado del bloqueo. Sirve para comprobar que todo funciona. Si quieres ahorrar recursos, apaga **Test demo** en los parámetros.
 
+[m5sticks3-eye](https://github.com/SebastianGranadosJ/m5sticks3-eye) es un proyecto aparte hecho sobre este bridge: un ojo 3D en TouchDesigner que mira hacia donde apuntas el stick, más un ojo en la pantalla del stick mientras está bloqueado. Sirve de plantilla para tus propios proyectos.
+
 ### A tener en cuenta
 
 - El **yaw se desvía** con el tiempo porque el stick no tiene brújula. Mantén KEY1 o usa **Yaw = 0** para volver a centrarlo. La posición en el espacio no se puede calcular.
 - Al encender, el stick mide el ruido del lugar durante 2 s: quédate en silencio o recalibra después.
 - El porcentaje de batería es una estimación y la temperatura es la del chip, no la del ambiente.
+- Deja el timeline de TouchDesigner en play: si está en pausa, los pulsos y el suavizado se congelan.
 - Si tu red bloquea el broadcast (pasa en algunas redes de universidad), escribe la IP del PC en el portal.

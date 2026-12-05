@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define FW_VERSION "0.1.1"
+#define FW_VERSION "0.2.0"
 
 // Prefix of every OSC address (/s3/imu/acc/x, /s3/hello, ...)
 #define OSC_PREFIX "/s3"
@@ -19,7 +19,8 @@ constexpr uint16_t PORT_STICK      = 9001;  // stick: listens for commands from 
 // ---- Rates ----
 constexpr uint32_t SENSOR_HZ = 200;      // IMU reading
 constexpr uint32_t SEND_HZ   = 100;      // sensor bundle sent to TD
-constexpr uint32_t DISPLAY_HZ = 5;       // screen redraw (does not affect sending)
+constexpr uint32_t DISPLAY_HZ = 5;       // status screen redraw (does not affect sending)
+constexpr uint32_t VISUAL_HZ = 30;       // screen redraw while a lock visual plays (visuals/)
 constexpr uint32_t AUDIO_SEND_DIV = 2;   // audio bundle goes out every 2 cycles = 50 Hz
 constexpr uint32_t SYSTEM_SEND_HZ = 2;   // system bundle (battery, temperature...): twice per second
 

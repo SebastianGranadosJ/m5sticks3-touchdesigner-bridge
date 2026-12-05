@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "state.h"
+#include "visuals/visuals.h"
 
 // Draw into a "sprite" (an in-memory image) and copy it to the screen in one
 // go: that way there is no flicker.
@@ -169,21 +170,127 @@ static void drawStatus() {
   canvas.pushSprite(0, 0);
 }
 
+// While recalibration is locked, the screen plays the selected lock visual
+// (visuals/visuals.cpp) instead of the status screen. It starts after the
+// 2 s "Recalibration LOCKED" message, so the artist sees the lock took.
+static bool wantLockVisual() {
+  if (!gState.locked() || !lockVisualAvailable()) return false;
+  uint32_t changed = gState.sensors().lockChangedMs;
+  return !(changed != 0 && millis() - changed < 2000);
+}
+
+// ---- Developer commands over USB serial (115200), handy for making visuals ----
+//   s      = screenshot: freeze the current screen and send it
+//   r Y Y  = resend row Y (2 bytes, little-endian) of the last screenshot
+//   l      = toggle the recalibration lock, to test lock visuals without the keys
+// tools/stick_screenshot.py speaks this protocol and saves a PNG.
+//
+// The USB serial link loses a few bytes on long transfers, so the image goes
+// row by row, each with a checksum; the script asks again for broken rows.
+// Row frame: A5 5A, row (2 bytes LE), width*2 bytes of RGB565 (big-endian,
+// as stored in the canvas), 16-bit sum of those bytes (LE).
+static bool screenshotPending = false;
+static uint8_t* shotBuf = nullptr;           // frozen copy of the screen (in PSRAM)
+static int shotW = 0, shotH = 0;
+static uint8_t rowRequested[256];            // rows the script asked for again
+static int rowReqState = 0;                  // 0 = idle, 1 = got 'r', 2 = got low byte
+static int rowReqLow = 0;
+
+static void handleSerialCommands() {
+  while (Serial.available() > 0) {
+    int ch = Serial.read();
+    if (rowReqState == 1) { rowReqLow = ch; rowReqState = 2; continue; }
+    if (rowReqState == 2) {
+      int row = rowReqLow | (ch << 8);
+      if (row >= 0 && row < 256) rowRequested[row] = 1;
+      rowReqState = 0;
+      continue;
+    }
+    if (ch == 's') {
+      screenshotPending = true;
+    } else if (ch == 'r') {
+      rowReqState = 1;
+    } else if (ch == 'l') {
+      bool locked = !gState.locked();
+      gState.setLocked(locked);
+      Serial.printf("[dev] recalibration %s (serial command)\n", locked ? "LOCKED" : "unlocked");
+    }
+  }
+}
+
+static void serialWriteAll(const uint8_t* p, size_t len) {
+  uint32_t start = millis();
+  while (len > 0 && millis() - start < 2000) {
+    size_t chunk = len < 64 ? len : 64;
+    if (Serial.availableForWrite() < int(chunk)) { vTaskDelay(1); continue; }
+    size_t n = Serial.write(p, chunk);
+    p += n;
+    len -= n;
+    vTaskDelay(1);   // one USB packet per millisecond: back-to-back packets get dropped
+  }
+}
+
+static void sendShotRow(int y) {
+  const size_t rowBytes = size_t(shotW) * 2;
+  const uint8_t* row = shotBuf + size_t(y) * rowBytes;
+  uint16_t sum = 0;
+  for (size_t i = 0; i < rowBytes; i++) sum += row[i];
+  uint8_t head[4] = {0xA5, 0x5A, uint8_t(y & 0xFF), uint8_t(y >> 8)};
+  uint8_t tail[2] = {uint8_t(sum & 0xFF), uint8_t(sum >> 8)};
+  serialWriteAll(head, 4);
+  serialWriteAll(row, rowBytes);
+  serialWriteAll(tail, 2);
+}
+
+static void serveScreenshot() {
+  if (screenshotPending) {
+    screenshotPending = false;
+    shotW = canvas.width();
+    shotH = canvas.height();
+    const size_t bytes = size_t(shotW) * shotH * 2;
+    if (!shotBuf) shotBuf = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
+    if (!shotBuf) { Serial.println("[shot] ERROR: no memory"); return; }
+    memcpy(shotBuf, canvas.getBuffer(), bytes);
+    memset(rowRequested, 0, sizeof(rowRequested));
+    Serial.printf("\n[shot] BEGIN %d %d\n", shotW, shotH);
+    for (int y = 0; y < shotH; y++) sendShotRow(y);
+    Serial.printf("\n[shot] END\n");
+  }
+  if (!shotBuf) return;
+  bool any = false;
+  for (int y = 0; y < shotH; y++)
+    if (rowRequested[y]) { rowRequested[y] = 0; sendShotRow(y); any = true; }
+  if (any) Serial.printf("\n[shot] END\n");
+}
+
 static void displayTask(void*) {
-  const TickType_t period = pdMS_TO_TICKS(1000 / DISPLAY_HZ);
   TickType_t lastWake = xTaskGetTickCount();
-  uint32_t worstUs = 0, frames = 0;
+  uint32_t worstUs = 0, lastLogMs = millis();
+  bool visualOn = false;
   for (;;) {
-    vTaskDelayUntil(&lastWake, period);
+    handleSerialCommands();
+    bool wantVisual = wantLockVisual();
+    if (wantVisual && !visualOn) lockVisualStart(canvas);
+    visualOn = wantVisual;
+
     uint32_t t0 = micros();
-    drawStatus();
+    if (visualOn) {
+      lockVisualFrame(canvas);
+      canvas.pushSprite(0, 0);
+    } else {
+      drawStatus();
+    }
     uint32_t dt = micros() - t0;
     if (dt > worstUs) worstUs = dt;
+    serveScreenshot();
     // Every 30 s, over USB: how long the slowest redraw took (diagnostics)
-    if (++frames % (30 * DISPLAY_HZ) == 0) {
-      Serial.printf("[disp] slowest redraw: %.1f ms\n", worstUs / 1000.0f);
+    if (millis() - lastLogMs >= 30000) {
+      Serial.printf("[disp] slowest redraw: %.1f ms%s\n", worstUs / 1000.0f, visualOn ? " (lock visual)" : "");
       worstUs = 0;
+      lastLogMs = millis();
     }
+    // 30 fps for the visual, 5 Hz for the status screen (saves battery)
+    vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(1000 / (visualOn ? VISUAL_HZ : DISPLAY_HZ)));
   }
 }
 
