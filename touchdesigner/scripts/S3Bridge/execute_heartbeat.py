@@ -25,11 +25,20 @@ def _set_readonly_par(par, value):
 		par.readOnly = True
 
 
+def _since(bridge, key, now):
+	"""Seconds since the time stored under key. Times are stored in the
+	component (and saved with the .toe), but time.monotonic() starts over when
+	TouchDesigner restarts: a stored time in the future is stale, so it counts
+	as long ago."""
+	elapsed = now - bridge.fetch(key, 0.0, search=False)
+	return elapsed if elapsed >= 0 else float('inf')
+
+
 def onFrameStart(frame):
 	bridge = parent.S3Bridge
 	now = time.monotonic()
 
-	if now - bridge.fetch('lastCheck', 0.0, search=False) < CHECK_INTERVAL:
+	if _since(bridge, 'lastCheck', now) < CHECK_INTERVAL:
 		return
 	bridge.store('lastCheck', now)
 
@@ -40,10 +49,10 @@ def onFrameStart(frame):
 			bridge.store('lastSeq', seq)
 			bridge.store('lastData', now)
 
-	alive = (now - bridge.fetch('lastData', 0.0, search=False)) < DATA_TIMEOUT
+	alive = _since(bridge, 'lastData', now) < DATA_TIMEOUT
 	_set_readonly_par(bridge.par.Connected, alive)
 
-	if bridge.par.Stickip.eval() and now - bridge.fetch('lastPing', 0.0, search=False) >= PING_INTERVAL:
+	if bridge.par.Stickip.eval() and _since(bridge, 'lastPing', now) >= PING_INTERVAL:
 		bridge.store('lastPing', now)
 		op('oscout_control').sendOSC('/s3/ctrl/ping', [1], useNonStandardTypes=False)
 	return
