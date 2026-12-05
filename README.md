@@ -96,6 +96,8 @@ The panel's buttons do the same as these parameters.
 
 ### The demo
 
+![The S3Bridge demo: 3D model of the stick, microphone bands, button and motion events](docs/img/demo.png)
+
 The built-in demo shows a 3D model of the stick that follows your hand, the microphone bars (the background flashes on each beat), live indicators for every button and motion event, and the recalibration lock state. Use it to check that everything works, then turn **Test demo** off.
 
 ### A complete example project
@@ -161,6 +163,8 @@ Cada grupo de datos tiene su salida. TouchDesigner ordena las salidas **alfabét
 - **KEY1 + KEY2 al encender:** borra el Wi-Fi y la configuración.
 
 ### La demo
+
+![La demo de S3Bridge: modelo 3D del stick, bandas del micrófono, eventos de botones y movimiento](docs/img/demo.png)
 
 S3Bridge trae una demo encendida por defecto: un modelo 3D del stick que sigue tu mano, las barras del micrófono, los eventos de botones y movimiento, y el estado del bloqueo. Sirve para comprobar que todo funciona. Si quieres ahorrar recursos, apaga **Test demo** en los parámetros.
 
